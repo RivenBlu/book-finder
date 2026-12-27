@@ -9,10 +9,10 @@ import { hostname } from 'node:os';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as DB from './db.js';
-import { ONBOARDING, CHECKIN } from './questions.js';
+import { ONBOARDING, CHECKIN, OUTSIDE } from './questions.js';
 import { nextQuestion, recordAnswer, generateAdaptive, generateAnchors, onboardingDone, undoLastAnswer } from './pipeline/interview.js';
 import { runRecommendation, subscribe, progressOf, isRunning, lookupBook, importGoodreadsBook, digestBook, lookupPolish, keepBook, keptBooks, nudgeSlate, addBookToSlate, researchedCount } from './pipeline/recommend.js';
-import { followups, recordOutcome, sayVsDo, fingerprint, reportStats, writeReport, enrichHistory, historyJob, authorNext, debriefPlan, recordDebrief, debriefFollowup, debriefPatterns, trainerList, trainerAnswer, listTrainer } from './pipeline/insights.js';
+import { followups, recordOutcome, sayVsDo, fingerprint, reportStats, writeReport, enrichHistory, historyJob, authorNext, debriefPlan, recordDebrief, debriefFollowup, debriefPatterns, trainerList, trainerAnswer, listTrainer, outsideSearch, outsideBook, recordOutside, outsideFollowup, outsideInsight, confirmInsight, knownAbout, joinGoodreads } from './pipeline/insights.js';
 import { backupDatabase, listBackups, checkHealth, health, exportAll, importAll, lanStatus, setLan, lanToken } from './ops.js';
 import { reflectProfile, importHistoryCsv } from './pipeline/reflect.js';
 import { MODELS, resolveModel } from './llm.js';
@@ -102,7 +102,7 @@ route('GET', '/api/state', async () => (DB.pruneEmptySessions(10), {
 }));
 
 // ---------- interview ----------
-route('GET', '/api/questions', async () => ({ onboarding: ONBOARDING, checkin: CHECKIN }));
+route('GET', '/api/questions', async () => ({ onboarding: ONBOARDING, checkin: CHECKIN, outside: OUTSIDE }));
 route('POST', '/api/sessions', async (req) => { const b = await body(req); DB.pruneEmptySessions(2); const id = DB.createSession(b.mode || 'full'); return { id, ...DB.getSession(id) }; });
 route('GET', '/api/sessions', async () => DB.listSessions(50));
 route('GET', '/api/sessions/:id', async (req, p) => {
@@ -204,12 +204,31 @@ route('GET', '/api/past', async () => DB.listSessionsWithPicks(100));
 // After-reading debrief: the plan (questions for this book), the save, and the one LLM-written follow-up question.
 route('GET', '/api/debrief/plan', async (req) => {
   const u = new URL(req.url, 'http://x');
-  return debriefPlan({ bookId: Number(u.searchParams.get('bookId')), recId: Number(u.searchParams.get('rec')) || null, outcome: u.searchParams.get('outcome') || 'finished' });
+  const outside = u.searchParams.get('outside') === '1' ? { rating: Number(u.searchParams.get('rating')) || null, when: u.searchParams.get('when') || 'recent' } : null;
+  return debriefPlan({ bookId: Number(u.searchParams.get('bookId')), recId: Number(u.searchParams.get('rec')) || null, outcome: u.searchParams.get('outcome') || 'finished', outside });
 });
-route('POST', '/api/debrief/followup', async (req) => { const b = await body(req); return await debriefFollowup({ bookId: Number(b.bookId), recId: Number(b.recId) || null, outcome: b.outcome, answers: b.answers || {}, text: b.text || null, rating: Number(b.rating) || null, page: Number(b.page) || null }); });
+route('POST', '/api/debrief/followup', async (req) => {
+  const b = await body(req);
+  const base = { bookId: Number(b.bookId), outcome: b.outcome === 'dropped' ? 'dropped' : 'finished', answers: plainAnswers(b.answers), text: b.text ? String(b.text).slice(0, 2000) : null, rating: Number(b.rating) || null, page: Number(b.page) || null };
+  // A book she found herself: the question is written from her whole profile, not only from the book.
+  if (b.outside) return await outsideFollowup({ ...base, when: b.when });
+  return await debriefFollowup({ ...base, recId: Number(b.recId) || null });
+});
 route('POST', '/api/debriefs', async (req) => {
   const b = await body(req);
-  return recordDebrief({ bookId: Number(b.bookId), recId: Number(b.recId) || null, outcome: b.outcome, rating: Number(b.rating) || null, page: Number(b.page) || null, reason: b.reason || null, answers: b.answers || {}, text: b.text || null });
+  return recordDebrief({ bookId: Number(b.bookId), recId: Number(b.recId) || null, outcome: b.outcome, rating: Number(b.rating) || null, page: Number(b.page) || null, reason: b.reason || null, answers: plainAnswers(b.answers), text: b.text || null, origin: b.outside ? 'outside' : null, readWhen: b.when || null });
+});
+// What the tool took from a book she found herself, and her answer to it ("that is right" / "not quite").
+route('POST', '/api/debriefs/:id/insight', async (req, p) => ({ insight: await outsideInsight(Number(p.id)) }));
+route('POST', '/api/debriefs/:id/insight/confirm', async (req, p) => { const b = await body(req); return confirmInsight(Number(p.id), b.ok === true); });
+
+// ---------- a book she found herself: search, bring it in, say where she is with it ----------
+route('GET', '/api/outside/search', async (req) => outsideSearch(new URL(req.url, 'http://x').searchParams.get('q') || ''));
+route('POST', '/api/outside/book', async (req) => { const b = await body(req); return await outsideBook({ bookId: Number(b.bookId) || null, goodreadsId: b.goodreadsId || null, manual: b.manual && typeof b.manual === 'object' ? b.manual : null }); });
+route('GET', '/api/outside/known/:id', async (req, p) => knownAbout(Number(p.id)));
+route('POST', '/api/outside', async (req) => {
+  const b = await body(req);
+  return recordOutside({ bookId: Number(b.bookId), status: String(b.status || ''), rating: b.rating, page: b.page, when: b.when, drew: Array.isArray(b.drew) ? b.drew.map(String) : [], putOff: Array.isArray(b.putOff) ? b.putOff.map(String) : [], words: b.words, shelf: b.shelf ? String(b.shelf) : null, confirm: b.confirm === true });
 });
 route('GET', '/api/debriefs', async (req) => DB.listDebriefs({ bookId: Number(new URL(req.url, 'http://x').searchParams.get('bookId')) || null, limit: 100 }));
 route('DELETE', '/api/debriefs/:id', async (req, p) => { DB.db.prepare('DELETE FROM debriefs WHERE id = ?').run(Number(p.id)); return { ok: true }; });
@@ -345,7 +364,13 @@ route('GET', '/api/books/:id', async (req, p) => {
   const rec = DB.db.prepare("SELECT id, session_id, feedback FROM recommendations r WHERE book_id = ? AND slot NOT IN ('runner_up', 'exception') ORDER BY id DESC LIMIT 1").get(b.id) || null;
   return { ...withShelves(b), progress: DB.shelfItemFor(b.id, 'Reading now')?.page || null, notes: DB.listNotes({ bookId: b.id }), debrief: DB.latestDebrief(b.id), rec };
 });
-route('POST', '/api/books/:id/digest', async (req, p) => { const b = DB.getBook(Number(p.id)); if (!b) throw httpError(404); return await digestBook(b); });
+route('POST', '/api/books/:id/digest', async (req, p) => {
+  const b = DB.getBook(Number(p.id)); if (!b) throw httpError(404);
+  // A digest is a reading of real reviews. With none on file there is nothing to read, and the model would invent one.
+  if (!b.reviews?.length) throw httpError(400, 'No reader reviews on file for this book.');
+  return await digestBook(b);
+});
+route('POST', '/api/books/:id/goodreads', async (req, p) => { const b = await body(req); return await joinGoodreads(Number(p.id), b.goodreadsId); });
 
 // ---------- history ----------
 route('GET', '/api/history', async () => DB.listHistory({ limit: 2000 }));
@@ -396,6 +421,13 @@ function upNext() {
   items.sort((a, b) => (b.fit ?? -1) - (a.fit ?? -1));
   return { id: shelf.id, items };
 }
+// Debrief answers come from the page: keep them a plain object, and never let the page set what the server decides
+// (where the book came from, the tool's own verdict and reading of it).
+function plainAnswers(a) {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return {};
+  const { origin, read_when, tool_verdict, insight, ...rest } = a;
+  return rest;
+}
 function withShelves(b) { return { ...b, shelves: DB.shelvesForBook(b.book_id || b.id) }; }
 function httpError(status, message) { const e = new Error(message || 'error'); e.status = status; return e; }
 
@@ -442,11 +474,14 @@ server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () => {
   const backup = () => { try { const b = backupDatabase(); if (b) console.log('[backup]', b.file); } catch (e) { console.error('[backup]', e.message); } };
   backup();
   setInterval(backup, 3 * 3600_000); // a new daily copy even when the app stays open for days
-  setTimeout(() => checkHealth().then((h) => { if (h.problems.length) console.warn('[health]', h.problems.join(' | ')); }).catch(() => {}), 10_000);
-  // Weekly Reader DNA rebuild: checked shortly after start and every few hours while the app runs.
-  const tick = () => maybeAutoReflect().then((r) => { if (r.ran) console.log('[auto-reflect] done'); }).catch((e) => console.error('[auto-reflect]', e.message));
-  setTimeout(tick, 45_000);
-  setInterval(tick, 6 * 3600_000);
+  // BOOKFINDER_QUIET=1 (test servers): no health check against Goodreads at start and no automatic Reader DNA rebuild.
+  if (!process.env.BOOKFINDER_QUIET) {
+    setTimeout(() => checkHealth().then((h) => { if (h.problems.length) console.warn('[health]', h.problems.join(' | ')); }).catch(() => {}), 10_000);
+    // Weekly Reader DNA rebuild: checked shortly after start and every few hours while the app runs.
+    const tick = () => maybeAutoReflect().then((r) => { if (r.ran) console.log('[auto-reflect] done'); }).catch((e) => console.error('[auto-reflect]', e.message));
+    setTimeout(tick, 45_000);
+    setInterval(tick, 6 * 3600_000);
+  }
   // Close the database cleanly on Ctrl+C or when the window is closed.
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(sig, () => { try { DB.db.close(); } catch {} process.exit(0); });
   if (process.argv.includes('--open')) import('node:child_process').then(({ exec }) => exec(`start "" "http://localhost:${PORT}"`));

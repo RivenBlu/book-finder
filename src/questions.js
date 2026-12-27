@@ -450,6 +450,67 @@ export function debriefQuestions({ outcome = 'finished', risk = null } = {}) {
   });
 }
 
+// A book she found herself (the library, a friend, a shop) and brings to the tool. No interview came before it, so
+// nothing is asked about "the job it was meant to do" or "the risk I named". What is asked depends on how it went
+// and on how long ago it was: a book read years ago gets fewer questions, a disliked one gets "the book or the kind?".
+const READ_AS = [
+  S('treat', 'A treat', 'Pure pleasure, no ambition needed'),
+  S('comfort', 'Comfort', 'Something to be held by'),
+  S('serious', 'A serious read', 'It asked something of me'),
+  S('thrill', 'A thrill', 'I could not put it down'),
+  S('learning', 'To learn something', 'For the subject, not the story'),
+  S('duty', 'Out of duty', 'A book club, a gift, someone insisted'),
+];
+const BLAME = [
+  S('this_book', 'This book', 'I like the kind; this one failed'),
+  S('this_kind', 'This kind of book', 'Do not suggest books like it'),
+  S('this_author', 'This author', 'Their way of writing is not for me'),
+  S('moment', 'The moment', 'Another week I might have liked it'),
+];
+const DREW = [
+  S('premise', 'The premise', 'What it is about'),
+  S('author', 'The author', 'A name I know or trust'),
+  S('recommended', 'Someone recommended it', 'A friend, a review, a list'),
+  S('first_page', 'The first page', 'I read a little and the voice caught me'),
+  S('cover', 'The cover or the title', 'It simply looked like my kind of book'),
+  S('mood', 'It fits a mood', 'The right book for a certain kind of day'),
+  S('subject', 'The subject', 'I want to know more about it'),
+];
+const PUT_OFF = [
+  S('premise', 'The premise', 'What it is about does not interest me'),
+  S('first_page', 'The first pages', 'The voice or the style put me off'),
+  S('kind', 'Not my kind of book', 'The genre or the type'),
+  S('length', 'The length', 'More than I want to give it'),
+  S('content', 'Something in it', 'A theme or content I do not want'),
+  S('hype', 'The fuss around it', 'Everyone pushes it; I do not trust that'),
+  S('author', 'The author', 'I have tried them before'),
+];
+export const OUTSIDE = [
+  { id: 'read_as', layer: 'debrief', type: 'multi', max: 2, text: 'What kind of read was it for you?', help: 'The same book can be a treat for one person and a duty for another. Up to two.', options: READ_AS },
+  { id: 'blame', layer: 'debrief', type: 'single', text: 'Was it this book, or this kind of book?', help: 'So that one bad book does not cost you a whole shelf of good ones.', options: BLAME },
+  { id: 'drew', layer: 'debrief', type: 'multi', text: 'What drew you to it?', help: 'What you reach for by yourself says a lot. Pick anything that is true.', options: DREW },
+  { id: 'put_off', layer: 'debrief', type: 'multi', text: 'What put you off?', help: 'Pick anything that is true, or say it your way.', options: PUT_OFF },
+];
+export const OUTSIDE_STATUSES = ['finished', 'dropped', 'reading', 'want', 'not_for_me'];
+export const READ_WHEN = ['recent', 'this_year', 'older'];
+/** The questions after "finished" or "dropped" for a book she found herself. when: recent | this_year | older. */
+export function outsideQuestions({ outcome = 'finished', rating = null, when = 'recent' } = {}) {
+  const base = Object.fromEntries(debriefQuestions({ outcome }).map((q) => [q.id, q]));
+  const O = Object.fromEntries(OUTSIDE.map((q) => [q.id, q]));
+  const old = when === 'older';
+  const memory = old ? ' As far as you remember.' : '';
+  const words = { ...base.words, help: old ? 'Whatever stayed with you. Half a sentence is enough.' : base.words.help };
+  if (outcome === 'dropped') {
+    return [{ ...base.bothered, help: base.bothered.help + memory }, base.worked, base.fit_mood, words];
+  }
+  const worked = { ...base.worked, help: base.worked.help + memory };
+  if (rating && rating <= 2) {
+    return [{ ...base.bothered, text: 'What went wrong?', help: 'More than one is fine.' + memory }, { ...worked, text: 'Did anything work, even so?', help: 'Pick anything that is true, or "nothing much".' + memory }, O.blame, O.read_as, words];
+  }
+  const bothered = { ...base.bothered, text: rating && rating >= 4 ? 'Did anything bother you, even so?' : base.bothered.text, help: (rating && rating >= 4 ? 'Petty is fine. "Nothing really" is an answer too.' : base.bothered.help) + memory };
+  return [worked, bothered, O.read_as, ...(old ? [] : [base.more_like]), words];
+}
+
 export function questionById(id) {
-  return [...ONBOARDING, ...CHECKIN, ...PATH, ...GIFT, ...DEBRIEF].find((q) => q.id === id) || null;
+  return [...ONBOARDING, ...CHECKIN, ...PATH, ...GIFT, ...DEBRIEF, ...OUTSIDE].find((q) => q.id === id) || null;
 }

@@ -115,13 +115,13 @@ showSize();
 const go = (hash) => { if (location.hash === '#' + hash) router(); else location.hash = hash; };
 
 // ---------- router ----------
-const routes = { home, interview, results, shelves, profile, history, settings, book, session: results, check, followups: followupsPage, report, past, debrief: debriefPage, trainer };
+const routes = { home, interview, results, shelves, profile, history, settings, book, session: results, check, followups: followupsPage, report, past, debrief: debriefPage, trainer, add: addPage };
 async function router() {
   routeGen++;
   const [name, ...args] = (location.hash.slice(1) || 'home').split('/');
-  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === name || (['interview', 'book', 'session', 'debrief', 'followups'].includes(name) && a.dataset.nav === 'home') || (name === 'results' && a.dataset.nav === 'past') || (['history', 'report', 'trainer'].includes(name) && a.dataset.nav === 'profile')));
+  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === name || (['interview', 'book', 'session', 'debrief', 'followups'].includes(name) && a.dataset.nav === 'home') || (name === 'results' && a.dataset.nav === 'past') || (['history', 'report', 'trainer'].includes(name) && a.dataset.nav === 'profile') || (name === 'add' && a.dataset.nav === 'shelves')));
   window.onkeydown = null; setBar(null); document.title = 'Book Finder';
-  app.className = ['interview', 'settings', 'check', 'followups', 'report', 'debrief'].includes(name) ? 'narrow' : '';
+  app.className = ['interview', 'settings', 'check', 'followups', 'report', 'debrief', 'add'].includes(name) ? 'narrow' : '';
   app.innerHTML = '<p class="sec ui" style="padding:40px 0">Loading…</p>';
   try { await (routes[name] || home)(...args); } catch (e) { const stale = /no such (session|book|shelf|recommendation)/i.test(e.message || '');
     app.innerHTML = h`<div class="section"><h2>${stale ? 'This page no longer exists' : 'Something broke'}</h2><p class="sec" style="margin-top:8px">${stale ? 'The link points to something that was deleted, or that never existed on this copy of your data.' : e.message}</p><p style="margin-top:16px"><a class="btn" href="#home">Home</a></p></div>`; }
@@ -163,11 +163,14 @@ async function home() {
     </div>
   </section>
   ${recent.length ? raw(h`<section class="section"><div class="eyebrow">Recent</div><div class="recent">${recent.map((s) => raw(h`<div class="r"><div><div class="t">${when(s.started_at)} · ${({ quick: 'quick check-in', onboarding: 'taste profile', path: 'reading path', gift: 'gift for someone else' })[s.mode] || 'full interview'} · ${s.status === 'recommended' ? 'done' : s.status === 'researching' ? 'researching' : 'unfinished'}</div>${s.summary ? raw(h`<div class="s">${s.summary.slice(0, 160)}…</div>`) : ''}</div><div class="row"><a class="btn sm" href="#${s.status === 'recommended' ? 'results' : 'interview'}/${s.id}">${s.status === 'recommended' ? 'Open the report' : 'Continue'}</a><button class="btn sm ghost" data-del="${s.id}" title="Delete">✕</button></div></div>`))}</div><p class="cap" style="margin-top:14px"><a href="#past">All past picks, and what became of each book →</a></p></section>`) : ''}
-  <section class="section">
-    <div class="eyebrow">Thinking about a specific book?</div>
-    <form class="row" id="checkForm" style="margin-top:12px"><input type="text" id="checkQ" placeholder="Title and author" style="flex:1;min-width:220px" autocomplete="off"><button class="btn primary">Should I read it?</button></form>
+  <section class="section grid">
+    <div><div class="eyebrow">Thinking about a specific book?</div>
+    <form class="row" id="checkForm" style="margin-top:12px"><input type="text" id="checkQ" placeholder="Title and author" style="flex:1;min-width:200px" autocomplete="off"><button class="btn primary">Should I read it?</button></form>
     <p class="cap sec" style="margin-top:8px">Real reviews plus your profile, judged in about a minute. Then you can ask it anything about the book.</p>
-    ${st.verdicts?.length ? raw(h`<div class="row" style="margin-top:14px;gap:8px">${st.verdicts.map((v) => raw(h`<a class="chip ${['yes', 'probably'].includes(v.verdict?.verdict) ? 'lamp' : ''}" href="#book/${v.book_id}" title="${v.verdict?.headline || ''}">${v.title} · ${verdictLabel(v.verdict?.verdict)}</a>`))}</div>`) : ''}
+    ${st.verdicts?.length ? raw(h`<div class="row" style="margin-top:14px;gap:8px">${st.verdicts.map((v) => raw(h`<a class="chip ${['yes', 'probably'].includes(v.verdict?.verdict) ? 'lamp' : ''}" href="#book/${v.book_id}" title="${v.verdict?.headline || ''}">${v.title} · ${verdictLabel(v.verdict?.verdict)}</a>`))}</div>`) : ''}</div>
+    <div><div class="eyebrow">Read or found one somewhere else?</div>
+    <form class="row" id="addForm" style="margin-top:12px"><input type="text" id="addQ" placeholder="Title and author" style="flex:1;min-width:200px" autocomplete="off"><button class="btn">Add it</button></form>
+    <p class="cap sec" style="margin-top:8px">From the library, a friend, a shop. Say how it went and answer a few questions; it counts in every pick from then on, and is never suggested to you again.</p></div>
   </section>
   <section class="section grid">
     <div><div class="eyebrow">Shelves</div><div class="row" style="margin-top:12px">${st.shelves.filter((s) => s.count || s.kind === 'system').slice(0, 7).map((s) => raw(h`<a href="#shelves/${s.id}" class="chip ${s.count ? 'lamp' : ''}">${s.name} <span class="tabular">${s.count}</span></a>`))}</div></div>
@@ -189,6 +192,7 @@ async function home() {
   });
   const redo = document.getElementById('redoTaste'); if (redo) redo.onclick = (e) => { e.preventDefault(); act(redo, async () => { const s = await post('/api/sessions', { mode: 'onboarding' }); location.hash = `interview/${s.id}`; })(); };
   document.getElementById('checkForm').onsubmit = (e) => { e.preventDefault(); const q = document.getElementById('checkQ').value.trim(); if (q) location.hash = `check/${encodeURIComponent(q)}`; };
+  document.getElementById('addForm').onsubmit = (e) => { e.preventDefault(); const q = document.getElementById('addQ').value.trim(); location.hash = q ? `add/${encodeURIComponent(q)}` : 'add'; };
   app.querySelectorAll('[data-del]').forEach((b) => b.onclick = act(b, async () => { await del(`/api/sessions/${b.dataset.del}`); router(); }));
 }
 
@@ -319,19 +323,19 @@ function askOutcome(r, { index = 0, total = 1, eyebrow = 'What happened', previo
 }
 
 // One closed (or free-text) question, same look as the interview, answered through a callback.
-function askClosed(q, { index = 0, total = 1, eyebrow = 'After reading', head = null, reaction = '' } = {}, cb) {
+function askClosed(q, { index = 0, total = 1, eyebrow = 'After reading', head = null, reaction = '', noOther = false } = {}, cb) {
   setBar(Math.round(Math.min(96, ((index + 1) / Math.max(total + 1, 1)) * 100)));
   const isMulti = q.type === 'multi', isText = q.type === 'text';
   let sel = [];
   app.innerHTML = h`<div class="interview"><div class="q">
-    <div class="meta"><span class="eyebrow">${eyebrow} · <span class="tabular">${index + 1} of ${total}</span></span><span class="react">${reaction}</span></div>
+    <div class="meta"><span class="eyebrow">${eyebrow}${total > 1 ? raw(h` · <span class="tabular">${index + 1} of ${total}</span>`) : ''}</span><span class="react">${reaction}</span></div>
     ${head ? raw(h`<div class="fuhead small" style="margin-bottom:16px">${coverImg(head.cover, head.title, 'cover small')}<div class="cap sec" style="font-size:15px"><b style="color:var(--ink)">${head.title}</b><br>${head.author || ''}</div></div>`) : ''}
     <div class="text">${q.text}</div>
     ${q.help ? raw(h`<p class="help">${q.help}</p>`) : ''}
     ${isText ? raw(h`<textarea id="free" placeholder="${q.placeholder || ''}"></textarea>`) : raw(h`
       <div class="opts">${q.options.map((o, i) => raw(h`<button class="opt" data-id="${o.id}"><span class="kbd">${optKey(i)}</span><span><span class="l">${o.label}</span>${o.hint ? raw(h`<span class="h">${o.hint}</span>`) : ''}</span><span class="ck">✓</span></button>`))}</div>
-      <div class="other"><button class="btn sm ghost" id="otherBtn">✎ Other / my own words</button><textarea id="free" hidden placeholder="Say it your way. Free text is read as the strongest signal."></textarea></div>`)}
-    <div class="qactions"><button class="btn primary" id="next">Continue <span class="kbd" style="background:transparent;color:inherit;border-color:currentColor;opacity:.7">↵</span></button><button class="btn ghost" id="skip">Skip</button><span class="hint">${isMulti ? 'Pick any that apply, then Continue.' : isText ? 'Ctrl+Enter to continue.' : 'Press a number, or click.'}</span></div>
+      <div class="other" ${noOther ? 'hidden' : ''}><button class="btn sm ghost" id="otherBtn">✎ Other / my own words</button><textarea id="free" hidden placeholder="Say it your way. Free text is read as the strongest signal."></textarea></div>`)}
+    <div class="qactions"><button class="btn primary" id="next">Continue <span class="kbd" style="background:transparent;color:inherit;border-color:currentColor;opacity:.7">↵</span></button><button class="btn ghost" id="skip">Skip</button><span class="hint">${isMulti ? (q.max ? `Pick up to ${q.max}, then Continue.` : 'Pick any that apply, then Continue.') : isText ? 'Ctrl+Enter to continue.' : 'Press a number, or click.'}</span></div>
   </div></div>`;
   const free = document.getElementById('free'); const otherBtn = document.getElementById('otherBtn');
   if (otherBtn) otherBtn.onclick = () => { free.hidden = !free.hidden; if (!free.hidden) free.focus(); };
@@ -346,6 +350,7 @@ function askClosed(q, { index = 0, total = 1, eyebrow = 'After reading', head = 
     const v = b.dataset.id;
     if (isMulti) {
       const excl = q.options.filter((o) => o.exclusive).map((o) => o.id);
+      if (q.max && !sel.includes(v) && sel.length >= q.max) return toast(`Up to ${q.max}. Unpick one first.`);
       sel = sel.includes(v) ? sel.filter((x) => x !== v) : excl.includes(v) ? [v] : [...sel.filter((x) => !excl.includes(x)), v];
       app.querySelectorAll('.opt').forEach((x) => x.classList.toggle('on', sel.includes(x.dataset.id)));
     }
@@ -367,29 +372,33 @@ function askClosed(q, { index = 0, total = 1, eyebrow = 'After reading', head = 
 // base: {bookId, recId, outcome, rating, page, reason}. done(saved) when finished; skip() when abandoned (the outcome itself is already saved).
 async function runDebrief(base, done, skip) {
   let plan;
-  try { plan = await get(`/api/debrief/plan?bookId=${base.bookId}&rec=${base.recId || ''}&outcome=${base.outcome}`); }
+  const own = !!base.outside; // a book she found herself: other questions, and the last one is written from her whole profile
+  const eyebrow = own ? 'Your own find' : 'After reading';
+  try { plan = await get(`/api/debrief/plan?bookId=${base.bookId}&rec=${base.recId || ''}&outcome=${base.outcome}${own ? `&outside=1&rating=${base.rating || ''}&when=${base.when || ''}` : ''}`); }
   catch (e) { toast(e.message); return skip(); }
   const head = plan.book;
   const qs = plan.questions;
   const answers = {}; let text = null; let i = 0;
-  const REACTIONS = { worked: 'Good to know.', bothered: 'That is the useful part. Thank you.', fit_mood: 'Noted.', warning: 'That calibrates me.', more_like: 'Noted for next time.' };
+  const REACTIONS = { worked: 'Good to know.', bothered: 'That is the useful part. Thank you.', fit_mood: 'Noted.', warning: 'That calibrates me.', more_like: 'Noted for next time.', read_as: 'That tells me which of your tastes it belongs to.', blame: 'That keeps me from over-reading one bad book.' };
   const stepQ = (reaction = '') => {
     if (i >= qs.length) return followup();
     const q = qs[i];
-    askClosed(q, { index: i, total: qs.length + 1, head, reaction }, (a) => {
+    askClosed(q, { index: i, total: qs.length + 1, head, reaction, eyebrow }, (a) => {
       if (!a.skipped) { if (q.type === 'text') text = a.text; else { if (!(Array.isArray(a.answer) && !a.answer.length)) answers[q.id] = a.answer; if (a.text) answers[q.id + '_text'] = a.text; } }
       i++; stepQ(a.skipped ? 'Skipped.' : REACTIONS[q.id] || 'Noted.');
     });
   };
   const followup = async () => {
+    const gen = routeGen; // she may walk away while the question is being written: then save quietly, do not paint over her page
     setBar(96);
-    app.innerHTML = h`<div class="interview"><div class="q"><div class="eyebrow">After reading · one more</div><div class="text">Reading what you said against the reviews…</div><p class="help"><span class="spinner"></span> &nbsp;One question written for this book. A few seconds.</p><div class="qactions"><button class="btn ghost" id="skipFu">Skip it</button></div></div></div>`;
+    app.innerHTML = h`<div class="interview"><div class="q"><div class="eyebrow">${eyebrow} · one more</div><div class="text">${own ? 'Reading what you said against what I know about you…' : 'Reading what you said against the reviews…'}</div><p class="help"><span class="spinner"></span> &nbsp;${own ? 'One question that only this book can answer. About twenty seconds.' : 'One question written for this book. A few seconds.'}</p><div class="qactions"><button class="btn ghost" id="skipFu">Skip it</button></div></div></div>`;
     let skipped = false; document.getElementById('skipFu').onclick = () => { skipped = true; save(); };
     let fu = null;
-    try { fu = await Promise.race([post('/api/debrief/followup', { ...base, answers, text }), new Promise((r) => setTimeout(() => r(null), 40000))]); } catch { fu = null; }
+    try { fu = await Promise.race([post('/api/debrief/followup', { ...base, answers, text }), new Promise((r) => setTimeout(() => r(null), own ? 70000 : 40000))]); } catch { fu = null; }
     if (skipped) return;
+    if (gen !== routeGen) { post('/api/debriefs', { ...base, answers, text }).catch(() => {}); return; }
     if (!fu?.ask) return save();
-    askClosed(fu.question, { index: qs.length, total: qs.length + 1, head, eyebrow: 'After reading · written for this book' }, (a) => {
+    askClosed(fu.question, { index: qs.length, total: qs.length + 1, head, eyebrow: own ? 'Your own find · written for you' : 'After reading · written for this book' }, (a) => {
       if (!a.skipped) answers.followup = { question: fu.question.text, answer: a.answer, labels: (Array.isArray(a.answer) ? a.answer : a.answer ? [a.answer] : []).map((id) => fu.question.options.find((o) => o.id === id)?.label || id), text: a.text };
       save();
     });
@@ -1014,6 +1023,240 @@ function wireChats() {
   });
 }
 
+// ---------- add a book she found herself ----------
+// #add/<search words>/<status>/<shelf>: one door for every book that did not come from a report (the library, a
+// friend, a shop). Find it, say where you are with it, answer a few questions chosen for that case.
+const ADD_STATUS = [
+  ['finished', 'I finished it', 'A rating, then a few questions on what worked'],
+  ['dropped', 'I started it and stopped', 'Where, and what made you stop'],
+  ['reading', 'I am reading it now', 'It goes to Reading now, on your home page'],
+  ['want', 'I want to read it', 'Found it, not started yet'],
+  ['not_for_me', 'I looked at it: not for me', 'One answer on why teaches the tool'],
+];
+const ADD_SHELF_STATUS = { 'Finished': 'finished', 'Did not finish': 'dropped', 'Reading now': 'reading', 'Up next': 'want', 'Someday': 'want', 'Maybe': 'want', 'Not for me': 'not_for_me' };
+const ADD_WHEN = [['recent', 'In the last few weeks'], ['this_year', 'Earlier this year'], ['older', 'Years ago']];
+const WANT_SHELF_Q = { id: 'shelf', type: 'single', text: 'Where should it wait?', help: 'You can move it any time from My books.', options: [{ id: 'Up next', label: 'Up next', hint: 'I mean to read it soon' }, { id: 'Someday', label: 'Someday', hint: 'A good idea, not for this moment' }, { id: 'Maybe', label: 'Maybe', hint: 'Curious, not sure yet' }] };
+const byLine = (...parts) => parts.filter((x) => x != null && x !== '').join(' · ');
+
+async function addPage(q = '', status = '', shelf = '') {
+  const dec = (s) => { try { return decodeURIComponent(s || ''); } catch { return s || ''; } };
+  q = dec(q); shelf = dec(shelf);
+  if (!ADD_STATUS.some((s) => s[0] === status)) status = '';
+  const gen = routeGen;
+  const here = () => gen === routeGen;
+  const bank = (await get('/api/questions')).outside || [];
+  const shelvesList = await get('/api/shelves');
+  let book = null, known = null;
+
+  // ----- 1. find the book -----
+  const searchScreen = (prefill = q) => {
+    setBar(null); window.onkeydown = null;
+    app.innerHTML = h`<section class="section" style="padding-top:8px"><div class="row between" style="align-items:flex-start"><div><div class="eyebrow">Add a book${shelf ? raw(h` · to ${shelf}`) : ''}</div><h1 style="margin-top:8px">A book you found yourself</h1></div><div class="spotwrap">${raw(STACK)}</div></div>
+      <p class="sec" style="margin-top:12px;max-width:62ch">From the library, a friend, a shop. Read it, dropped it, in the middle of it, or only brought it home: say which, answer a few questions, and it counts in every pick from then on.</p>
+      <form class="row" id="f" style="margin-top:16px"><input type="text" id="q" value="${prefill}" placeholder="Title and author" style="flex:1;min-width:220px" autocomplete="off"><button class="btn primary">Search</button></form>
+      <div id="res" style="margin-top:16px"></div>
+      <details id="byHand" style="margin-top:20px"><summary>It is not in the list: add it by hand</summary>
+        <p class="cap sec" style="margin-top:8px">For a book no catalogue knows. Without reader reviews the tool has less to go on, but your answers about it count all the same.</p>
+        <div class="row" style="margin-top:10px"><input type="text" id="mt" placeholder="Title" style="flex:2;min-width:200px"><input type="text" id="ma" placeholder="Author" style="flex:1;min-width:160px"><button class="btn" id="mgo">Add this book</button></div></details></section>`;
+    const res = document.getElementById('res'), input = document.getElementById('q');
+    const choose = async (payload, btn) => {
+      res.querySelectorAll('button').forEach((x) => (x.disabled = true));
+      const old = btn.textContent; btn.textContent = 'One moment…';
+      try {
+        const r = await post('/api/outside/book', payload);
+        if (!here()) return;
+        book = r.book; known = r.known;
+        if (status) detail(status); else statusScreen();
+      } catch (e) {
+        if (!here()) return;
+        btn.textContent = old; res.querySelectorAll('button').forEach((x) => (x.disabled = false));
+        toast(/goodreads/i.test(e.message) ? 'Goodreads is not answering for this one. Try again in a minute, or add the book by hand below.' : e.message);
+        if (/goodreads/i.test(e.message)) { const d = document.getElementById('byHand'); d.open = true; document.getElementById('mt').value ||= payload._title || ''; document.getElementById('ma').value ||= payload._author || ''; }
+      }
+    };
+    let searching = 0;
+    const search = async () => {
+      const v = input.value.trim(); if (v.length < 2) return;
+      const mine = ++searching;
+      res.innerHTML = '<p class="cap sec"><span class="spinner"></span> Searching…</p>';
+      let out; try { out = await get(`/api/outside/search?q=${encodeURIComponent(v)}`); } catch (e) { if (here() && mine === searching) res.innerHTML = h`<p style="color:var(--danger)">${e.message}</p>`; return; }
+      if (!here() || mine !== searching) return;
+      const hits = out.results || [];
+      const trouble = ['blocked', 'paused', 'failed'].includes(out.goodreads);
+      const note = trouble ? (hits.length ? 'Goodreads is not answering right now, so these come from your own books and from Open Library. A book taken from Open Library has no reader reviews; you can still tell me about it.' : 'Goodreads is not answering right now and nothing else matched. Try again in a minute, or add it by hand below.') : hits.length ? '' : 'Nothing found. Try the title alone or the original title, or add it by hand below.';
+      res.innerHTML = h`${note ? raw(h`<p class="cap sec" style="margin-bottom:8px">${note}</p>`) : ''}${hits.map((r, i) => raw(h`<div class="runner">${coverImg(r.cover, r.title)}<div><div class="ttl">${r.title}</div><div class="by">${byLine(r.author, r.year)} ${rating(r.rating, r.ratingsCount)}</div>
+        ${r.source === 'app' ? raw(h`<p class="cap sec" style="margin-top:4px">Already in your books${r.shelves?.length ? `, on ${r.shelves.join(', ')}` : ''}.</p>`) : r.source === 'openlibrary' ? raw('<p class="cap sec" style="margin-top:4px">From Open Library: no reader reviews.</p>') : ''}
+        <p style="margin-top:8px"><button class="btn sm ${i === 0 ? 'primary' : ''}" data-i="${i}">This one</button></p></div></div>`))}`;
+      if (!hits.length || trouble) document.getElementById('byHand').open = true;
+      if (!document.getElementById('mt').value) document.getElementById('mt').value = hits.length ? '' : v;
+      res.querySelectorAll('[data-i]').forEach((b) => b.onclick = () => {
+        const r = hits[Number(b.dataset.i)];
+        choose(r.source === 'app' ? { bookId: r.bookId } : r.source === 'goodreads' ? { goodreadsId: r.goodreadsId, _title: r.title, _author: r.author } : { manual: { title: r.title, author: r.author, year: r.year, pages: r.pages, cover: r.cover, olKey: r.olKey } }, b);
+      });
+    };
+    document.getElementById('f').onsubmit = (e) => { e.preventDefault(); search(); };
+    const mgo = document.getElementById('mgo');
+    mgo.onclick = () => { const title = document.getElementById('mt').value.trim(); if (!title) return toast('A title is needed.'); choose({ manual: { title, author: document.getElementById('ma').value.trim() } }, mgo); };
+    if (prefill) search(); else input.focus();
+  };
+
+  // What the tool already holds on this book, said once, so she is not asked what she has already told it.
+  const knownLines = () => {
+    const out = [];
+    if (known.debrief) out.push(h`You told me about this one on ${when(known.debrief.created_at)} (${known.debrief.outcome === 'dropped' ? 'dropped' : 'finished'}${known.debrief.rating ? `, ${known.debrief.rating}/5` : ''}). Answering again replaces what I read.`);
+    else if (known.shelves.length) out.push(h`It is on your shelf: <b>${known.shelves.map((s) => s.name).join(', ')}</b>.`);
+    const tr = known.history.find((x) => x.source !== 'interview');
+    if (!known.debrief && tr) out.push(h`${tr.source === 'trainer' ? 'From the taste trainer' : 'From your imported history'}: ${tr.my_rating ? `${tr.my_rating}/5` : tr.status === 'dnf' ? 'not finished' : 'read'}${tr.my_review ? raw(h` · <i>${tr.my_review.replace(/\s*\(Answered in the taste trainer\.\)/, '').replace(/[.\s]+$/, '').slice(0, 120)}</i>`) : ''}.`);
+    if (known.rec) out.push(h`I suggested it in <a href="#results/${known.rec.session_id}" target="_blank" rel="noopener">a report</a> on ${when(known.rec.created_at)}; what you say here is recorded there too.`);
+    if (known.verdict) out.push(h`When you asked whether to read it, I said: <b>${verdictLabel(known.verdict.verdict)}</b>${known.verdict.fit != null ? `, ${known.verdict.fit}% fit` : ''}.`);
+    return out.length ? raw(h`<div class="prev" style="margin-top:16px;margin-bottom:0">${out.map((l, i) => raw(`${i ? '<br>' : ''}${l}`))}</div>`) : '';
+  };
+  const head = () => bookHead({ ...book, book_id: book.id });
+
+  // ----- 2. where is she with it -----
+  const statusScreen = () => {
+    setBar(null);
+    app.innerHTML = h`<div class="interview"><div class="q"><div class="meta"><span class="eyebrow">Add a book</span></div>
+      ${head()}${knownLines()}
+      <div class="text" style="margin-top:24px">Where are you with it?</div>
+      <div class="opts">${ADD_STATUS.map(([id, label, hint], k) => raw(h`<button class="opt" data-id="${id}"><span class="kbd">${k + 1}</span><span><span class="l">${label}</span><span class="h">${hint}</span></span><span class="ck">✓</span></button>`))}</div>
+      <div class="qactions"><button class="btn ghost" id="other">A different book</button><span class="hint">Press a number.</span></div></div></div>`;
+    wireRemind();
+    app.querySelectorAll('.opt').forEach((b) => b.onclick = () => detail(b.dataset.id));
+    document.getElementById('other').onclick = () => searchScreen(q);
+    window.onkeydown = (e) => { if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return; if (/^[1-5]$/.test(e.key)) { e.preventDefault(); detail(ADD_STATUS[Number(e.key) - 1][0]); } };
+  };
+
+  // Save where she is with it. A rating or notes already on Finished / Did not finish are only deleted on purpose.
+  const save = async (st, body) => {
+    const target = st === 'want' ? body.shelf || 'Up next' : { finished: 'Finished', dropped: 'Did not finish', reading: 'Reading now', not_for_me: 'Not for me' }[st];
+    const held = known.held && known.held !== target ? { name: known.held } : null;
+    if (held && !(await confirmBox(`Move it off ${held.name}?`, { body: 'Your rating and what you wrote about it on that shelf will be deleted.' }))) return null;
+    const r = await post('/api/outside', { bookId: book.id, status: st, ...body, confirm: !!held });
+    known = r.known;
+    return r;
+  };
+  const back = () => (status ? searchScreen(q) : statusScreen());
+
+  // ----- 3. the detail each answer needs -----
+  const detail = (st) => {
+    window.onkeydown = null;
+    if (st === 'want') return wantFlow();
+    if (st === 'not_for_me') return notForMeFlow();
+    const read = st === 'finished' || st === 'dropped';
+    // Told before as read years ago: that stays picked, so telling it again does not date it today.
+    const mine = known.history.find((x) => x.source === 'interview');
+    const yr = String(new Date().getFullYear()), dr = mine?.date_read || '';
+    const preWhen = !mine ? 'recent' : !dr || dr.slice(0, 4) < yr ? 'older' : dr.length === 4 || Date.now() - Date.parse(dr) > 60 * 864e5 ? 'this_year' : 'recent';
+    app.innerHTML = h`<div class="interview"><div class="q"><div class="meta"><span class="eyebrow">Add a book · ${{ finished: 'finished', dropped: 'stopped', reading: 'reading now' }[st]}</span></div>
+      ${head()}${status ? knownLines() : ''}
+      <div style="margin-top:24px">
+      ${st === 'finished' ? raw(h`<label class="lbl">Your rating</label><div class="rating-input" role="radiogroup" aria-label="Your rating" data-r="${known.rating || 0}">${[1, 2, 3, 4, 5].map((n) => raw(h`<span class="${n <= (known.rating || 0) ? 'on' : ''}" data-n="${n}" role="radio" tabindex="0" aria-label="${n} of 5 stars">★</span>`))}</div>${known.rating ? raw(h`<p class="cap sec" style="margin-top:6px">${known.rating}/5 is what I had. Change it if it is no longer true.</p>`) : ''}`) : raw(h`<label class="lbl" for="page">${st === 'dropped' ? 'Around which page did you stop? Optional.' : 'Which page are you on? Optional.'}</label><input type="number" id="page" min="1" style="width:130px" placeholder="${book.pages ? 'of ' + book.pages : ''}">`)}
+      ${read ? raw(h`<label class="lbl" style="margin-top:20px">When did you read it?</label><div class="row" id="when" style="gap:8px">${ADD_WHEN.map(([id, label]) => raw(h`<button class="chip" type="button" data-when="${id}" aria-pressed="${String(id === preWhen)}">${label}</button>`))}</div>`) : ''}
+      </div>
+      <div class="qactions"><button class="btn primary" id="go">${read ? 'Continue' : 'Add it'} <span class="kbd" style="background:transparent;color:inherit;border-color:currentColor;opacity:.7">↵</span></button><button class="btn ghost" id="back">Back</button><span class="hint">${st === 'finished' ? 'A few quick questions follow. Fewer for a book read long ago.' : st === 'dropped' ? 'Four quick questions follow.' : 'Tell me how it goes from the home page.'}</span></div></div></div>`;
+    wireRemind();
+    let whenV = preWhen;
+    const goBtn = document.getElementById('go');
+    app.querySelectorAll('[data-when]').forEach((c) => c.onclick = () => { whenV = c.dataset.when; app.querySelectorAll('[data-when]').forEach((x) => x.setAttribute('aria-pressed', String(x === c))); goBtn.focus({ preventScroll: true }); });
+    // Once a star is chosen the focus moves to Continue, so Enter carries on instead of choosing the same star again.
+    const ri = app.querySelector('.rating-input'); if (ri) ri.querySelectorAll('span').forEach((sp) => sp.onclick = () => { ri.dataset.r = sp.dataset.n; ri.querySelectorAll('span').forEach((x) => x.classList.toggle('on', Number(x.dataset.n) <= Number(sp.dataset.n))); goBtn.focus({ preventScroll: true }); });
+    const run = act(goBtn, async () => {
+      const rating = Number(ri?.dataset.r) || null, page = Number(document.getElementById('page')?.value) || null;
+      if (st === 'finished' && !rating && !(await confirmBox('Continue without a rating?', { body: 'The stars decide which questions come next. Without them you get the neutral set.', ok: 'Continue', cancel: 'Add a rating' }))) return;
+      const r = await save(st, { rating, page, when: whenV });
+      if (!r || !here()) return;
+      window.onkeydown = null;
+      if (!read) return doneScreen(st, r.shelf, null);
+      runDebrief({ bookId: book.id, recId: known.rec?.id || null, outcome: st, rating, page, reason: null, outside: true, when: whenV }, (saved) => here() && doneScreen(st, r.shelf, saved?.id || null), () => here() && doneScreen(st, r.shelf, null));
+    });
+    goBtn.onclick = run;
+    document.getElementById('back').onclick = back;
+    window.onkeydown = (e) => { if (e.key === 'Enter' && e.target.tagName !== 'BUTTON' && !document.querySelector('dialog[open]')) { e.preventDefault(); run(); } };
+    const pg = document.getElementById('page'); if (pg) pg.focus();
+  };
+
+  const smallHead = () => ({ cover: book.cover, title: book.title, author: book.author });
+  const wantFlow = () => {
+    const drewQ = bank.find((x) => x.id === 'drew');
+    askClosed(drewQ, { index: 0, total: shelf ? 1 : 2, eyebrow: 'Add a book · want to read', head: smallHead() }, (a) => {
+      const place = async (where) => {
+        try { const r = await save('want', { shelf: where, drew: a.skipped ? [] : a.answer || [], words: a.text }); if (!r) return back(); if (here()) doneScreen('want', r.shelf, null); }
+        catch (e) { toast(e.message); back(); }
+      };
+      if (shelf && WANT_SHELF_Q.options.some((o) => o.id === shelf)) return place(shelf);
+      askClosed(WANT_SHELF_Q, { index: 1, total: 2, eyebrow: 'Add a book · want to read', head: smallHead(), noOther: true }, (s) => place(s.skipped || !s.answer ? 'Up next' : s.answer));
+    });
+  };
+  const notForMeFlow = () => {
+    askClosed(bank.find((x) => x.id === 'put_off'), { index: 0, total: 1, eyebrow: 'Add a book · not for me', head: smallHead() }, async (a) => {
+      try { const r = await save('not_for_me', { putOff: a.skipped ? [] : a.answer || [], words: a.text }); if (!r) return back(); if (here()) doneScreen('not_for_me', r.shelf, null); }
+      catch (e) { toast(e.message); back(); }
+    });
+  };
+
+  // ----- 4. where it went, and what the tool takes from it -----
+  const doneScreen = (st, shelfName, debriefId) => {
+    setBar(null); window.onkeydown = null;
+    const shelfRow = shelvesList.find((s) => s.name === shelfName);
+    const said = {
+      finished: 'It will not be suggested to you again, and what you said about it weighs in every pick from now on.',
+      dropped: 'It will not be suggested again, and what made you stop is held against books that share it.',
+      reading: 'It is on your home page now, with a place to say how it is going and a debrief when you finish or stop.',
+      want: 'What drew you to it is kept with it. When you cannot decide what to read, "Which of these fits me right now?" on that shelf weighs it against the others.',
+      not_for_me: 'I will not suggest it, and what put you off counts against books like it.',
+    }[st];
+    app.innerHTML = h`<div class="interview"><div class="q"><div class="meta"><span class="eyebrow">Added</span></div>
+      ${head()}
+      <div class="text" style="margin-top:24px">${book.title} is on ${shelfName}.</div>
+      <p class="help">${said}${(st === 'finished' || st === 'dropped') && !debriefId ? ' You skipped the questions; "Tell me about it" on its page asks them whenever you like.' : ''}</p>
+      ${debriefId ? raw(h`<div class="remind" id="ins" style="margin-top:0"><p class="cap sec" style="margin:0"><span class="spinner"></span> &nbsp;Working out what this book changes in my picture of you. About twenty seconds; you do not have to wait.</p></div>`) : ''}
+      ${st === 'want' ? raw(h`<div id="vd" class="cap sec"></div>`) : ''}
+      <div class="qactions">${st === 'want' ? raw(h`<button class="btn primary" id="judge">Should I read it?</button>`) : ''}<button class="btn ${st === 'want' ? '' : 'primary'}" id="another">Add another book</button><a class="btn" href="#book/${book.id}">Open its page</a>${shelfRow ? raw(h`<a class="btn ghost" href="#shelves/${shelfRow.id}">See ${shelfName}</a>`) : ''}</div></div></div>`;
+    wireRemind();
+    document.getElementById('another').onclick = () => { if (location.hash === '#add') { q = ''; status = ''; shelf = ''; book = null; known = null; searchScreen(''); } else location.hash = 'add'; };
+    const jb = document.getElementById('judge');
+    if (jb) jb.onclick = act(jb, async () => {
+      const vd = document.getElementById('vd');
+      try {
+        if (book.has_reviews && !book.review_digest) { vd.innerHTML = '<span class="spinner"></span> Reading what readers wrote…'; await post(`/api/books/${book.id}/digest`); }
+        if (!here()) return;
+        vd.innerHTML = '<span class="spinner"></span> Judging it against your profile (the best model, about a minute)…';
+        await post(`/api/books/${book.id}/verdict`);
+        if (here()) location.hash = `book/${book.id}`;
+      } catch (e) { if (here()) vd.textContent = e.message; }
+    });
+    if (debriefId) showInsight(document.getElementById('ins'), debriefId, here);
+  };
+
+  if (shelf && !status) status = ADD_SHELF_STATUS[shelf] || '';
+  searchScreen(q);
+}
+
+// What the tool took from a book she told it about, with her answer to it. Used on the closing screen and the book page.
+function insightBody(ins, debriefId) {
+  return h`<div class="eyebrow">What I take from this${ins.weight === 'slight' ? ' · lightly' : ''}</div><p class="hl" style="margin-top:8px">${ins.takeaway}</p>
+    <dl class="facts" style="margin-top:10px">${ins.fits ? raw(h`<dt>Fits what I knew</dt><dd>${ins.fits}</dd>`) : ''}${ins.surprise ? raw(h`<dt>New to me</dt><dd>${ins.surprise}</dd>`) : ''}${ins.next_time ? raw(h`<dt>From now on</dt><dd>${ins.next_time}</dd>`) : ''}</dl>
+    <div class="row" style="margin-top:12px;gap:8px" data-insrow="${debriefId}">${ins.confirmed === true ? raw('<span class="cap sec">You said this is right. It now counts as evidence.</span>') : raw(h`<button class="btn sm" data-ins="1">That is right</button><button class="btn sm ghost" data-ins="0">Not quite</button><span class="cap sec">Until you say it is right, it is only my guess and changes nothing.</span>`)}</div>`;
+}
+function wireInsight(box, debriefId, onGone) {
+  box.querySelectorAll('[data-ins]').forEach((b) => b.onclick = act(b, async () => {
+    const ok = b.dataset.ins === '1';
+    await post(`/api/debriefs/${debriefId}/insight/confirm`, { ok });
+    if (!document.contains(box)) return;
+    if (ok) { const row = box.querySelector('[data-insrow]'); if (row) row.innerHTML = '<span class="cap sec">Thank you. It now counts as evidence.</span>'; }
+    else if (onGone) onGone(); else box.innerHTML = '<p class="cap sec" style="margin:0">Dropped. Your own answers stay; my reading of them is gone.</p>';
+  }));
+}
+async function showInsight(box, debriefId, here = () => true) {
+  let r = null;
+  try { r = await post(`/api/debriefs/${debriefId}/insight`); } catch { r = null; }
+  if (!here() || !document.contains(box)) return;
+  if (!r?.insight?.takeaway) { box.innerHTML = '<p class="cap sec" style="margin:0">I could not put it into words just now. Your answers are saved and count all the same.</p>'; return; }
+  box.innerHTML = insightBody(r.insight, debriefId);
+  wireInsight(box, debriefId);
+}
+
 // ---------- "Should I read this?" ----------
 const VERDICT_LABEL = { yes: 'Yes', probably: 'Probably', maybe: 'Maybe', probably_not: 'Probably not', no: 'No' };
 const verdictLabel = (v) => VERDICT_LABEL[v] || '';
@@ -1028,13 +1271,13 @@ async function check(q = '') {
     const v = input.value.trim(); if (!v) return;
     res.innerHTML = '<p class="cap sec"><span class="spinner"></span> Searching Goodreads…</p>';
     let hits = []; try { hits = await get(`/api/books/search?q=${encodeURIComponent(v)}`); } catch (e) { res.innerHTML = h`<p style="color:var(--danger)">${e.message}</p>`; return; }
-    res.innerHTML = hits.length ? hits.map((r) => h`<div class="runner">${coverImg(r.cover, r.title)}<div><div class="ttl">${r.title}</div><div class="by">${r.author} · ${r.year || ''} ${rating(r.rating, r.ratingsCount)}</div><p style="margin-top:8px"><button class="btn sm primary" data-gid="${r.goodreadsId}">Should I read this?</button></p></div></div>`).join('') : '<p class="cap sec">Nothing found. Try the title alone, or the original title.</p>';
+    res.innerHTML = hits.length ? hits.map((r) => h`<div class="runner">${coverImg(r.cover, r.title)}<div><div class="ttl">${r.title}</div><div class="by">${r.author} · ${r.year || ''} ${rating(r.rating, r.ratingsCount)}</div><p style="margin-top:8px"><button class="btn sm primary" data-gid="${r.goodreadsId}">Should I read this?</button></p></div></div>`).join('') + h`<p class="cap sec" style="margin-top:12px">Already read it, or reading it? <a href="#add/${encodeURIComponent(v)}">Add it to your books instead →</a></p>` : h`<p class="cap sec">Nothing found. Try the title alone, or the original title.</p>`;
     res.querySelectorAll('[data-gid]').forEach((b) => b.onclick = async () => {
       res.querySelectorAll('button').forEach((x) => (x.disabled = true));
       const status = document.createElement('div'); status.className = 'checking'; status.innerHTML = '<span class="spinner"></span> Fetching the real reviews…'; b.closest('.runner').appendChild(status);
       try {
         const bk = await post('/api/books/import', { goodreadsId: b.dataset.gid });
-        if (!bk.review_digest) { status.innerHTML = '<span class="spinner"></span> Reading what readers wrote…'; await post(`/api/books/${bk.id}/digest`); }
+        if (!bk.review_digest && bk.reviews?.length) { status.innerHTML = '<span class="spinner"></span> Reading what readers wrote…'; await post(`/api/books/${bk.id}/digest`); }
         status.innerHTML = '<span class="spinner"></span> Judging it against your profile (the best model, about a minute)…';
         await post(`/api/books/${bk.id}/verdict`);
         location.hash = `book/${bk.id}`;
@@ -1092,17 +1335,22 @@ const DEBRIEF_WORDS = {
   fit_mood: { exactly: 'exactly', partly: 'partly', other_job: 'it did something else', wrong_moment: 'wrong moment', wrong_book: 'wrong book' },
   warning: { exactly: 'yes, exactly that', partly: 'partly', elsewhere: 'no, the problem was elsewhere', no_problem: 'no problem at all' },
   more_like: { author: 'more by this author', feeling: 'more of this feeling', different: 'something different now', never: 'never again' },
+  read_as: { treat: 'a treat', comfort: 'comfort', serious: 'a serious read', thrill: 'a thrill', learning: 'to learn something', duty: 'out of duty' },
+  blame: { this_book: 'this book', this_kind: 'this kind of book', this_author: 'this author', moment: 'the moment' },
+  read_when: { recent: 'recently', this_year: 'earlier this year', older: 'years ago' },
 };
 const debriefWords = (k, v) => (Array.isArray(v) ? v : v ? [v] : []).map((x) => DEBRIEF_WORDS[k]?.[x] || String(x).replace(/_/g, ' ')).join(', ');
 function debriefSummary(d) {
   const a = d.answers || {};
-  return raw(h`<p class="cap sec" style="margin-top:4px">${d.outcome === 'dropped' ? `Dropped${d.page ? ' around page ' + d.page : ''}` : 'Finished'}${d.rating ? raw(h` · <span style="color:var(--amber)">${'★'.repeat(d.rating)}</span>`) : ''} · ${when(d.created_at)}</p>
+  return raw(h`<p class="cap sec" style="margin-top:4px">${d.outcome === 'dropped' ? `Dropped${d.page ? ' around page ' + d.page : ''}` : 'Finished'}${d.rating ? raw(h` · <span style="color:var(--amber)">${'★'.repeat(d.rating)}</span>`) : ''} · ${a.origin === 'outside' ? `your own find, read ${debriefWords('read_when', a.read_when || 'recent')} · told ` : ''}${when(d.created_at)}</p>
     <dl class="facts">
       ${a.worked?.length ? raw(h`<dt>What did the work</dt><dd>${debriefWords('worked', a.worked)}${a.worked_text ? raw(h` · <i>${a.worked_text}</i>`) : ''}</dd>`) : ''}
       ${a.bothered?.length ? raw(h`<dt>What bothered</dt><dd>${debriefWords('bothered', a.bothered)}${a.bothered_text ? raw(h` · <i>${a.bothered_text}</i>`) : ''}</dd>`) : ''}
       ${a.fit_mood ? raw(h`<dt>Did the job</dt><dd>${debriefWords('fit_mood', a.fit_mood)}</dd>`) : ''}
       ${a.warning ? raw(h`<dt>The warning was</dt><dd>${debriefWords('warning', a.warning)}</dd>`) : ''}
       ${a.more_like ? raw(h`<dt>Next</dt><dd>${debriefWords('more_like', a.more_like)}</dd>`) : ''}
+      ${a.read_as?.length ? raw(h`<dt>Read as</dt><dd>${debriefWords('read_as', a.read_as)}</dd>`) : ''}
+      ${a.blame ? raw(h`<dt>The fault lay with</dt><dd>${debriefWords('blame', a.blame)}</dd>`) : ''}
       ${a.followup?.question ? raw(h`<dt>${a.followup.question}</dt><dd>${(a.followup.labels || []).join(', ')}${a.followup.text ? raw(h` · <i>${a.followup.text}</i>`) : ''}</dd>`) : ''}
       ${d.text ? raw(h`<dt>In your words</dt><dd><i>${d.text}</i></dd>`) : ''}
     </dl>`);
@@ -1220,13 +1468,13 @@ async function book(id) {
     <div>${coverImg(b.cover, b.title)}</div>
     <div>
       <h1 style="font-size:34px">${b.title}</h1>
-      <div class="by" style="font-size:17px">${b.author} · ${b.year || ''}${b.pages ? ` · ${b.pages} pages` : ''}${b.language ? ` · ${b.language}` : ''}</div>
+      <div class="by" style="font-size:17px">${byLine(b.author, b.year, b.pages ? `${b.pages} pages` : '', b.language)}</div>
       <div class="row" style="margin-top:8px">${rating(b.rating, b.ratings_count)}${b.rating_dist ? raw(h`<span class="dist" title="Rating spread, 1 to 5 stars">${b.rating_dist.map((n) => raw(h`<span style="height:${Math.max(2, Math.round((n / Math.max(1, ...b.rating_dist)) * 28))}px" title="${Math.round((n / Math.max(1, total)) * 100)}%"></span>`))}</span>`) : ''}</div>
       <div class="row" style="gap:6px;margin-top:10px">${b.genres.slice(0, 6).map((g) => raw(h`<span class="chip">${g}</span>`))}</div>
       ${b.extra?.awards?.length ? raw(h`<p class="cap sec" style="margin-top:10px">${b.extra.awards.join(' · ')}</p>`) : ''}
       ${b.extra?.lubimyczytac ? raw(h`<p class="cap sec" style="margin-top:6px">Polish edition “${b.extra.lubimyczytac.polishTitle}”: ${b.extra.lubimyczytac.rating10}/10 from ${fmtN(b.extra.lubimyczytac.ratingsCount)} readers on lubimyczytac.pl</p>`) : ''}
       <p class="prose" style="margin-top:16px">${b.description}</p>
-      <p class="cap" style="margin-top:8px"><a href="${b.url}" target="_blank" rel="noopener">Open on Goodreads ↗</a></p>
+      ${b.goodreads_id ? raw(h`<p class="cap" style="margin-top:8px"><a href="${b.url}" target="_blank" rel="noopener">Open on Goodreads ↗</a></p>`) : raw(h`<p class="cap sec" style="margin-top:8px">You added this one by hand, so there are no reader reviews behind it. ${b.url ? raw(h`<a href="${b.url}" target="_blank" rel="noopener">Open Library ↗</a> · `) : ''}<button class="linkbtn" id="grLink">Find its Goodreads page</button></p><div id="grLinkOut"></div>`)}
       ${getLinks(b)}<p class="cap noprint" style="margin-top:6px"><button class="linkbtn" id="plCheck">${b.extra?.lubimyczytac ? 'Re-check the Polish edition' : 'Check for a Polish edition and audiobook'}</button></p>
       <div class="actions"><span class="onshelf cap">${b.shelves.length ? raw(h`On your shelf: <b>${b.shelves.map((x) => x.name).join(', ')}</b>`) : 'Not on a shelf yet'}</span>
         ${moveSelect(shelves, b.shelves.map((x) => x.id))}
@@ -1234,7 +1482,7 @@ async function book(id) {
         ${b.shelves.some((x) => ['Finished', 'Did not finish'].includes(x.name)) ? (b.debrief ? '' : raw(h`<button class="btn sm" id="debTell">Tell me about it</button>`)) : raw(h`<span class="actsep"></span><button class="btn sm" id="debFinished">Finished it</button><button class="btn sm ghost" id="debDropped">Dropped it</button>`)}</div>
       ${b.rec ? raw(h`<p class="cap sec" style="margin-top:8px">Suggested in <a href="#results/${b.rec.session_id}">a report</a>${RECORDED.includes(b.rec.feedback) ? `; outcome so far: ${labelFeedback(b.rec.feedback)}` : '; no outcome recorded yet'}.</p>`) : ''}
     </div></article>
-  ${b.debrief ? raw(h`<section class="section"><div class="row between"><h2>What you said after reading</h2><button class="btn sm" id="debAgain">Debrief again</button></div>${debriefSummary(b.debrief)}</section>`) : ''}
+  ${b.debrief ? raw(h`<section class="section"><div class="row between"><h2>What you said after reading</h2><button class="btn sm" id="debAgain">Debrief again</button></div>${debriefSummary(b.debrief)}${b.debrief.answers?.insight?.takeaway && b.debrief.answers.insight.confirmed !== false ? raw(h`<div class="remind" id="bookIns" data-debrief="${b.debrief.id}">${raw(insightBody(b.debrief.answers.insight, b.debrief.id))}</div>`) : ''}</section>`) : ''}
   <section class="section"><div class="row between"><h2>Reading it?</h2><div class="row"><label class="cap sec" for="pageIn">I am on page</label><input type="number" id="pageIn" min="0" value="${b.progress || ''}" style="width:110px" placeholder="${b.pages ? 'of ' + b.pages : ''}"><button class="btn sm" id="pageSave">Save</button></div></div>
     <p class="cap sec" style="margin-top:6px">With a page set, the conversation below keeps everything after it secret, and "is it worth continuing?" gets an honest answer from the later reviews and your own history of dropping books.</p>
     <div style="margin-top:16px"><label class="lbl">A line you underlined, or a note while reading</label><div class="row"><textarea id="noteText" rows="2" style="flex:1;min-width:240px" placeholder="Paste or type the sentence. What you underline says more about your taste than any rating."></textarea><input type="number" id="notePage" min="0" style="width:90px" placeholder="page"><button class="btn sm" id="noteSave">Keep it</button></div></div>
@@ -1248,8 +1496,8 @@ async function book(id) {
   <section class="section"><div class="row between"><h2>More by ${b.author || 'this author'}</h2><button class="btn sm ${b.extra?.author_next ? '' : 'primary'}" id="authorBtn">${b.extra?.author_next ? 'Rank again' : 'Which one next?'}</button></div>
     <div id="authorOut">${b.extra?.author_next ? authorList(b.extra.author_next) : raw(h`<p class="sec" style="margin-top:8px;max-width:62ch">Ranks the author's other books for you, from your profile and how this one went. Unverified titles; check any with the search page.</p>`)}</div></section>
   <section class="section"><h2>What real readers say</h2>
-    ${d ? raw(h`<p style="margin-top:12px;font-size:20px" class="prose">${d.one_line}</p><dl class="facts">${glance(d, b)}<dt>Praise</dt><dd>${d.praise.map((p) => raw(h`${p}<br>`))}</dd><dt>Complaints</dt><dd>${d.complaints.map((p) => raw(h`${p}<br>`))}</dd><dt>Who loves it</dt><dd>${d.who_loves_it}</dd><dt>Who should skip</dt><dd>${d.who_should_skip}</dd><dt>First 100 pages</dt><dd>${d.first_100_pages}</dd><dt>Content notes</dt><dd>${d.content_notes.join(', ') || 'none noted'}</dd><dt>Appeal</dt><dd><span class="row" style="gap:6px">${[d.appeal.pace, ...d.appeal.tone, ...d.appeal.style, ...d.appeal.moods].filter(Boolean).slice(0, 10).map((t) => raw(h`<span class="chip">${t}</span>`))}</span></dd></dl>${d.quotes.map((q) => raw(h`<div class="quote">“${q}”</div>`))}`) : raw(h`<p class="sec" style="margin-top:8px">No digest yet.</p><p style="margin-top:12px"><button class="btn" id="digest">Read the reviews now</button></p>`)}
-    <details><summary>${b.reviews.length} real reviews, most liked first</summary>${b.reviews.slice(0, 15).map((r) => raw(h`<div class="review"><div class="m">${r.rating ? '★ ' + r.rating : ''} · ${r.likes} likes · ${r.createdAt || ''}${r.source === 'lubimyczytac' ? ' · lubimyczytac.pl' : ''}</div>${r.text.slice(0, 1200)}</div>`))}</details>
+    ${d ? raw(h`<p style="margin-top:12px;font-size:20px" class="prose">${d.one_line}</p><dl class="facts">${glance(d, b)}<dt>Praise</dt><dd>${d.praise.map((p) => raw(h`${p}<br>`))}</dd><dt>Complaints</dt><dd>${d.complaints.map((p) => raw(h`${p}<br>`))}</dd><dt>Who loves it</dt><dd>${d.who_loves_it}</dd><dt>Who should skip</dt><dd>${d.who_should_skip}</dd><dt>First 100 pages</dt><dd>${d.first_100_pages}</dd><dt>Content notes</dt><dd>${d.content_notes.join(', ') || 'none noted'}</dd><dt>Appeal</dt><dd><span class="row" style="gap:6px">${[d.appeal.pace, ...d.appeal.tone, ...d.appeal.style, ...d.appeal.moods].filter(Boolean).slice(0, 10).map((t) => raw(h`<span class="chip">${t}</span>`))}</span></dd></dl>${d.quotes.map((q) => raw(h`<div class="quote">“${q}”</div>`))}`) : (b.reviews.length ? raw(h`<p class="sec" style="margin-top:8px">No digest yet.</p><p style="margin-top:12px"><button class="btn" id="digest">Read the reviews now</button></p>`) : raw(h`<p class="sec" style="margin-top:8px;max-width:62ch">No reader reviews on file for this book. A verdict or a conversation about it rests on what the model knows by itself, which for a little-known book may be nothing.</p>`))}
+    <details ${b.reviews.length ? '' : 'hidden'}><summary>${b.reviews.length} real reviews, most liked first</summary>${b.reviews.slice(0, 15).map((r) => raw(h`<div class="review"><div class="m">${r.rating ? '★ ' + r.rating : ''} · ${r.likes} likes · ${r.createdAt || ''}${r.source === 'lubimyczytac' ? ' · lubimyczytac.pl' : ''}</div>${r.text.slice(0, 1200)}</div>`))}</details>
   </section>`;
   app.querySelector('.actions .move').onchange = async (e) => {
     const target = shelves.find((x) => String(x.id) === e.target.value); if (!target) return;
@@ -1264,6 +1512,20 @@ async function book(id) {
   const dd = document.getElementById('debDropped'); if (dd) dd.onclick = () => goDebrief(b.id, b.rec?.id, 'dropped');
   const dt = document.getElementById('debTell'); if (dt) dt.onclick = () => goDebrief(b.id, b.rec?.id, onShelf('Finished') ? 'finished' : 'dropped');
   const da = document.getElementById('debAgain'); if (da) da.onclick = () => goDebrief(b.id, b.rec?.id, b.debrief.outcome);
+  const bi = document.getElementById('bookIns'); if (bi) wireInsight(bi, bi.dataset.debrief, () => bi.remove());
+  // A book added by hand can be joined to its Goodreads page later (for instance when Goodreads was not answering on the day).
+  const gl = document.getElementById('grLink');
+  if (gl) gl.onclick = act(gl, async () => {
+    const out = document.getElementById('grLinkOut');
+    out.innerHTML = '<p class="cap sec" style="margin-top:8px"><span class="spinner"></span> Searching Goodreads…</p>';
+    let hits = []; try { hits = await get(`/api/books/search?q=${encodeURIComponent(`${b.title} ${b.author || ''}`.trim())}`); } catch (e) { out.innerHTML = h`<p class="cap" style="margin-top:8px;color:var(--danger)">${e.message}</p>`; return; }
+    out.innerHTML = hits.length ? hits.map((r) => h`<div class="runner">${coverImg(r.cover, r.title)}<div><div class="ttl">${r.title}</div><div class="by">${byLine(r.author, r.year)} ${rating(r.rating, r.ratingsCount)}</div><p style="margin-top:8px"><button class="btn sm" data-gid="${r.goodreadsId}">This is it</button></p></div></div>`).join('') : '<p class="cap sec" style="margin-top:8px">Goodreads does not know it under this title.</p>';
+    out.querySelectorAll('[data-gid]').forEach((x) => x.onclick = act(x, async () => {
+      // Joining replaces this book's title and details with the Goodreads ones: a study guide or another author's book gets a second look.
+      const hit = hits.find((r) => String(r.goodreadsId) === x.dataset.gid), last = (b.author || '').trim().split(/\s+/).pop().toLowerCase();
+      if (hit && (last ? !(hit.author || '').toLowerCase().includes(last) : !hit.title.toLowerCase().startsWith(b.title.toLowerCase())) && !(await confirmBox('Join it to this page?', { body: `That page is "${hit.title}" by ${hit.author || 'an unknown author'}${b.author ? `, not by ${b.author}` : ''}. Joining replaces this book's title and details with it.`, ok: 'Join anyway' }))) return;
+      x.textContent = 'Fetching…'; try { await post(`/api/books/${id}/goodreads`, { goodreadsId: x.dataset.gid }); } catch (e) { x.textContent = 'This is it'; throw e; } toast('Joined. The reviews are here now.'); book(id); }));
+  });
   const dg = document.getElementById('digest'); if (dg) dg.onclick = act(dg, async () => { dg.textContent = 'Reading…'; try { await post(`/api/books/${id}/digest`); } catch (e) { dg.textContent = 'Read the reviews now'; throw e; } book(id); });
   document.getElementById('pageSave').onclick = async () => {
     const page = Number(document.getElementById('pageIn').value) || 0;
@@ -1278,7 +1540,7 @@ async function book(id) {
   document.getElementById('authorBtn').onclick = async (e) => { e.target.disabled = true; e.target.textContent = 'Thinking…'; try { const r = await post(`/api/books/${id}/author-next`, { force: !!b.extra?.author_next }); document.getElementById('authorOut').innerHTML = render(authorList(r)); } catch (err) { toast(err.message); } e.target.disabled = false; e.target.textContent = 'Rank again'; };
   const vb = document.getElementById('verdictBtn'); vb.onclick = async () => {
     vb.disabled = true; const st = document.getElementById('verdictStatus');
-    try { if (!d) { st.innerHTML = '<span class="spinner"></span> Reading the reviews first…'; await post(`/api/books/${id}/digest`); } st.innerHTML = '<span class="spinner"></span> Judging it against your profile, about a minute…'; await post(`/api/books/${id}/verdict`); book(id); }
+    try { if (!d && b.reviews?.length) { st.innerHTML = '<span class="spinner"></span> Reading the reviews first…'; await post(`/api/books/${id}/digest`); } st.innerHTML = '<span class="spinner"></span> Judging it against your profile, about a minute…'; await post(`/api/books/${id}/verdict`); book(id); }
     catch (e) { st.textContent = e.message; vb.disabled = false; }
   };
   wireChats();
@@ -1302,7 +1564,7 @@ async function shelves(activeId) {
     <div id="search" hidden style="margin-top:16px"><input type="text" id="q" placeholder="Title and author, then Enter (searches Goodreads)"><div id="sres"></div></div>
     <div class="items" style="margin-top:16px">${items.length ? items.map((it) => raw(h`<div class="item" data-item="${it.id}">
         <a href="#book/${it.book_id}">${coverImg(it.cover, it.title)}</a>
-        <div><div class="ttl"><a href="#book/${it.book_id}" style="color:inherit">${it.title}</a></div><div class="by">${it.author} · ${it.year || ''}${it.pages ? ` · ${it.pages} pages` : ''} · added ${when(it.added_at)}</div>
+        <div><div class="ttl"><a href="#book/${it.book_id}" style="color:inherit">${it.title}</a></div><div class="by">${byLine(it.author, it.year, it.pages ? `${it.pages} pages` : '', `added ${when(it.added_at)}`)}</div>
           <label class="lbl">Note: why it is here, or for which mood</label><input type="text" class="note" value="${it.note || ''}" placeholder="for a rainy weekend; recommended for the sit-with-it mood">
           ${verdictShelf ? raw(h`
             <label class="lbl">${active.name === 'Finished' ? 'Your rating' : 'How far did you get, and why did you stop?'}</label>
@@ -1312,7 +1574,7 @@ async function shelves(activeId) {
             ${verdictShelf ? raw(h`<button class="btn sm deb" data-book="${it.book_id}" data-outcome="${active.name === 'Finished' ? 'finished' : 'dropped'}">${it.my_verdict?.debrief_id ? 'Debrief again' : 'Tell me about it'}</button>`) : active.name === 'Reading now' ? raw(h`<button class="btn sm deb" data-book="${it.book_id}" data-outcome="finished">Finished it</button><button class="btn sm ghost deb" data-book="${it.book_id}" data-outcome="dropped">Dropped it</button>`) : ''}
             ${moveSelect(list, [active.id])}
             <button class="btn sm ghost rm">Remove</button></div>
-        </div></div>`)) : raw(h`<div class="empty">${raw(STACK)}<div class="big">Nothing here yet</div><div>Save a recommendation from a results page, or add a book by search, and it lands on this shelf.</div><a class="btn primary" href="#home">Find a book</a></div>`)}</div>
+        </div></div>`)) : raw(h`<div class="empty">${raw(STACK)}<div class="big">Nothing here yet</div><div>Save a recommendation from a results page, or use "+ Add a book" above for one you found yourself.</div><a class="btn primary" href="#home">Find a book</a></div>`)}</div>
   </section>`;
   document.getElementById('newShelf').onclick = async () => { const name = await askLine('Shelf name'); if (!name) return; const r = await post('/api/shelves', { name }); location.hash = `shelves/${r.id}`; };
   const ds = document.getElementById('delShelf'); if (ds) ds.onclick = async () => { if (await confirmBox(`Delete shelf "${active.name}"?`)) { await del(`/api/shelves/${active.id}`); go('shelves'); } };
@@ -1331,7 +1593,12 @@ async function shelves(activeId) {
     goB.onclick = run;
     nowI.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); run(); } };
   }
-  document.getElementById('addBook').onclick = () => { const s = document.getElementById('search'); s.hidden = !s.hidden; document.getElementById('q').focus(); };
+  document.getElementById('addBook').onclick = () => {
+    // A reading-state shelf says where she is with the book, so the questions that belong to it can follow.
+    // A custom shelf or Gifts says nothing about her reading: there a book is simply placed.
+    if (active && ADD_SHELF_STATUS[active.name]) { location.hash = `add//${ADD_SHELF_STATUS[active.name]}/${encodeURIComponent(active.name)}`; return; }
+    const s = document.getElementById('search'); s.hidden = !s.hidden; document.getElementById('q').focus();
+  };
   const q = document.getElementById('q');
   q.onkeydown = async (e) => {
     if (e.key !== 'Enter') return;
@@ -1541,7 +1808,7 @@ async function history() {
   <section class="section"><div class="row between"><h2>Give the history real data</h2><button class="btn sm primary" id="enrich">Enrich 20 books</button></div>
     <p class="sec" style="margin-top:8px;max-width:65ch">Fetches the Goodreads page and reads the reviews for your five-star, one- and two-star and abandoned books (${rows.filter((r) => !r.book_id).length} not yet linked). That is what turns ratings into an appeal fingerprint: what you finish, what you drop, in appeal terms. Twenty books take a few minutes; run it again for the next twenty.</p>
     <div id="enrichStatus" class="cap sec" style="margin-top:8px"></div></section>
-  <section class="section"><h2>Add one book</h2><div class="row" style="margin-top:12px"><input type="text" id="mt" placeholder="Title" style="flex:2;min-width:200px"><input type="text" id="ma" placeholder="Author" style="flex:1;min-width:160px"><select id="mr" style="width:auto"><option value="">Rating</option>${[5, 4, 3, 2, 1].map((n) => raw(`<option>${n}</option>`))}</select><select id="ms" style="width:auto"><option value="read">Read</option><option value="dnf">Did not finish</option></select><button class="btn" id="madd">Add</button></div><input type="text" id="mrev" placeholder="A line on what you thought (optional, valuable)" style="margin-top:8px"></section>
+  <section class="section"><h2>Add one book</h2><div class="row" style="margin-top:12px"><input type="text" id="mt" placeholder="Title" style="flex:2;min-width:200px"><input type="text" id="ma" placeholder="Author" style="flex:1;min-width:160px"><select id="mr" style="width:auto"><option value="">Rating</option>${[5, 4, 3, 2, 1].map((n) => raw(`<option>${n}</option>`))}</select><select id="ms" style="width:auto"><option value="read">Read</option><option value="dnf">Did not finish</option></select><button class="btn" id="madd">Add</button></div><input type="text" id="mrev" placeholder="A line on what you thought (optional, valuable)" style="margin-top:8px"><p class="cap sec" style="margin-top:10px">This is the quick way: a title and a rating. For a book you have more to say about, <a href="#add">add it with a few questions</a>: it gets its real reviews and teaches the tool much more.</p></section>
   <section class="section"><h2>${rows.length} ${rows.length === 1 ? 'book' : 'books'}</h2>${rows.length ? raw(h`<div class="tablewrap" style="margin-top:12px"><table><tr><th>Title</th><th>Author</th><th>Rating</th><th>Status</th><th>Read</th><th>Source</th><th></th></tr>${rows.slice(0, 400).map((r) => raw(h`<tr><td>${r.book_id ? raw(h`<a href="#book/${r.book_id}" style="color:inherit"><b>${r.title}</b></a>`) : raw(h`<b>${r.title}</b>`)}${r.my_review ? raw(h`<div class="cap sec">${r.my_review.slice(0, 160)}</div>`) : ''}</td><td>${r.author || ''}</td><td>${r.my_rating ? raw(h`<span style="color:var(--amber)">${'★'.repeat(r.my_rating)}</span>`) : ''}</td><td>${r.status}</td><td>${r.date_read ? String(r.date_read).slice(0, 10) : ''}</td><td class="sec">${r.source.replace('_csv', '')}</td><td><a href="#" data-delh="${r.id}" title="Delete">✕</a></td></tr>`))}</table></div>${rows.length > 400 ? raw('<p class="cap sec">Showing the first 400.</p>') : ''}`) : raw(h`<div class="empty" style="margin-top:12px">${raw(STACK)}<div class="big">No history yet</div><div>Import a Goodreads or StoryGraph export above, or add books one by one.</div></div>`)}</section>`;
   const es = document.getElementById('enrichStatus');
   // One poller per page render; a newer render or another page stops the older one.

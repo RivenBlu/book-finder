@@ -95,7 +95,8 @@ export async function chat({ bookId, sessionId, message, page = null, onEvent, a
 export async function verdictFor(bookId, { onEvent, sessionId = null } = {}) {
   let book = DB.getBook(bookId);
   if (!book) throw new Error('no such book');
-  if (DB.digestStale(book)) { onEvent?.({ step: 'digest', msg: 'Reading the real reviews...' }); await digestBook(book); book = DB.getBook(bookId); }
+  // A book added by hand has no reader reviews: there is nothing to digest, and a digest written from nothing would be invention.
+  if (DB.digestStale(book) && book.reviews?.length) { onEvent?.({ step: 'digest', msg: 'Reading the real reviews...' }); await digestBook(book); book = DB.getBook(bookId); }
   onEvent?.({ step: 'verdict', msg: 'Judging it against your profile...' });
   const ctx = fullContext(null);
   const last = sessionId ? DB.getSession(sessionId) : DB.listSessions(5).find((s) => !['onboarding', 'gift'].includes(s.mode) && s.status !== 'closed');

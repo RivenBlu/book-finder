@@ -521,6 +521,11 @@ export function listDebriefs({ bookId = null, limit = 100 } = {}) {
   return db.prepare(sql).all(...(bookId ? [bookId, limit] : [limit])).map((d) => ({ ...d, answers: P(d.answers) || {}, review_digest: P(d.review_digest) }));
 }
 export function latestDebrief(bookId) { return listDebriefs({ bookId, limit: 1 })[0] || null; }
+export function getDebrief(id) {
+  const d = db.prepare('SELECT d.*, b.title, b.author, b.cover, b.pages, b.review_digest FROM debriefs d JOIN books b ON b.id = d.book_id WHERE d.id = ?').get(id);
+  return d ? { ...d, answers: P(d.answers) || {}, review_digest: P(d.review_digest) } : null;
+}
+export function updateDebriefAnswers(id, answers) { db.prepare('UPDATE debriefs SET answers = ? WHERE id = ?').run(J(answers), id); }
 
 // ---------- reading history ----------
 export function addHistory(h) {
@@ -529,6 +534,12 @@ export function addHistory(h) {
               ON CONFLICT(title, author, source) DO UPDATE SET my_rating = excluded.my_rating, my_review = excluded.my_review, date_read = excluded.date_read, status = excluded.status, tags = excluded.tags`)
     .run(h.bookId || null, h.title, h.author || '', h.myRating ?? null, h.myReview || null, h.dateRead || null, h.status || 'read', J(h.tags || []), h.source, J(h.raw || null), now());
 }
+// Her own account of a book in the history (source "interview"), if there is one: a later, shorter save must not wipe its words.
+export function interviewHistory(title, author) {
+  return db.prepare("SELECT * FROM reading_history WHERE title = ? AND author = ? AND source = 'interview'").get(title, author || '') || null;
+}
+// "Years ago" has no date to sort on. The mark keeps such a book out of "read in this period" counts.
+export function markHistoryWhen(title, author, when) { db.prepare("UPDATE reading_history SET raw = ? WHERE title = ? AND author = ? AND source = 'interview'").run(when === 'older' ? J({ read_when: 'older' }) : null, title, author || ''); }
 export function linkHistoryBook(id, bookId) { db.prepare('UPDATE reading_history SET book_id = ? WHERE id = ?').run(bookId, id); }
 export function listHistory({ limit = 500 } = {}) {
   return db.prepare('SELECT * FROM reading_history ORDER BY COALESCE(date_read, imported_at) DESC LIMIT ?').all(limit).map((r) => ({ ...r, tags: P(r.tags) || [] }));

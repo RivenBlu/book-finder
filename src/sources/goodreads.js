@@ -28,7 +28,7 @@ const BLOCK_MS = 20 * 60_000;
 export function goodreadsBlocked() { if (gate.blockedAt && Date.now() - gate.blockedAt > BLOCK_MS) { gate.blockedAt = 0; gate.level = 0; gate.strikes = 0; } return !!gate.blockedAt; }
 export function goodreadsBlockedUntil() { return goodreadsBlocked() ? new Date(gate.blockedAt + BLOCK_MS) : null; }
 export function goodreadsPausedFor() { return Math.max(0, Math.round((gate.until - Date.now()) / 1000)); }
-export function resetGoodreadsGate() { Object.assign(gate, { next: 0, until: 0, strikes: 0, level: 0, ok: 0, blockedAt: 0 }); }
+export function resetGoodreadsGate() { Object.assign(gate, { next: 0, until: 0, strikes: 0, level: 0, ok: 0, blockedAt: 0 }); searchRefusedAt = 0; }
 async function turn() {
   const now = Date.now();
   const at = Math.max(now, gate.next, gate.until);
@@ -58,21 +58,55 @@ async function getHtml(url, { tries = 4, patient = true, count = true } = {}) {
     await turn();
     if (goodreadsBlocked()) throw blockedError();
     const r = await fetch(url, { headers: H, signal: AbortSignal.timeout(20000) });
-    if (r.status === 429 || r.status === 503) { last = `goodreads ${r.status}`; if (count) pushedBack(); await sleep(gateConfig.retryWait * (i + 1)); continue; }
+    if (r.status === 429 || r.status === 503) { last = `goodreads ${r.status}`; if (count) pushedBack(); if (i < tries - 1) await sleep(gateConfig.retryWait * (i + 1)); continue; }
     if (!r.ok) throw new Error(`goodreads ${r.status}`);
     const html = await r.text();
-    if (r.status === 202 || html.length < 2000) { last = 'goodreads throttled (empty 202)'; if (count) pushedBack(); await sleep(gateConfig.retryWait * (i + 1) * (1 + Math.random() * 0.6)); continue; }
+    if (r.status === 202 || html.length < 2000) { last = 'goodreads throttled (empty 202)'; if (count) pushedBack(); if (i < tries - 1) await sleep(gateConfig.retryWait * (i + 1) * (1 + Math.random() * 0.6)); continue; }
     answered();
     return html;
   }
   if (goodreadsBlocked()) throw blockedError();
-  throw new Error(last || 'goodreads: no response');
+  throw Object.assign(new Error(last || 'goodreads: no response'), { throttled: true });
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function searchGoodreads(q, { limit = 8, patient = true, count = true } = {}) {
+// The search page sometimes refuses (an empty 202) for hours while the rest of Goodreads answers. The small search-box
+// endpoint gives the same top matches, so it stands in: asked right after a refusal, and asked first for ten minutes
+// after one, so that a refusing search page neither fails the search nor pauses everything else.
+let searchRefusedAt = 0;
+export async function searchGoodreads(q, { limit = 8, patient = true, count = true, tries = 4 } = {}) {
   const url = `https://www.goodreads.com/search?q=${encodeURIComponent(q)}`;
-  return parseGoodreadsSearch(await getHtml(url, { patient, count }), { limit });
+  const standIn = () => suggestGoodreads(q, { limit }).catch(() => []);
+  if (Date.now() - searchRefusedAt < 10 * 60_000) { const quick = await standIn(); if (quick.length) return quick; }
+  let failed;
+  for (let i = 0; i < tries; i++) {
+    try { const rows = parseGoodreadsSearch(await getHtml(url, { patient, count, tries: 1 }), { limit }); searchRefusedAt = 0; return rows; }
+    catch (e) { if (e.blocked || e.paused) throw e; failed = e; }
+    // Only a refusal (the empty 202) is remembered and retried. Any other failure gets one stand-in try and ends.
+    if (failed.throttled) searchRefusedAt = Date.now();
+    const quick = await standIn(); if (quick.length) return quick;
+    if (!failed.throttled) break;
+    if (i < tries - 1) await sleep(gateConfig.retryWait * (i + 1) * (1 + Math.random() * 0.6));
+  }
+  if (goodreadsBlocked()) throw blockedError();
+  throw failed;
+}
+export async function suggestGoodreads(q, { limit = 8 } = {}) {
+  if (goodreadsBlocked()) throw blockedError();
+  if (goodreadsPausedFor() > 0) return []; // never sit out a pause for a stand-in
+  await turn();
+  const r = await fetch(`https://www.goodreads.com/book/auto_complete?format=json&q=${encodeURIComponent(q)}`, { headers: H, signal: AbortSignal.timeout(15000) });
+  if (r.status === 202 || r.status === 429 || r.status === 503) { pushedBack(); return []; } // a refusal here counts like any other
+  if (!r.ok) return [];
+  const list = await r.json();
+  if (!Array.isArray(list)) return [];
+  if (list.length) answered();
+  // This endpoint lists study guides and box sets beside the book itself; the most-rated entry is nearly always the book.
+  return list.filter((b) => b && b.bookId && (b.bookTitleBare || b.title)).slice(0, limit).sort((x, y) => (Number(y.ratingsCount) || 0) - (Number(x.ratingsCount) || 0)).map((b) => ({
+    goodreadsId: String(b.bookId), title: decodeHtml(String(b.title || b.bookTitleBare)), author: decodeHtml(String(b.author?.name || '')),
+    rating: Number(b.avgRating) || null, ratingsCount: Number(b.ratingsCount) || null, year: null,
+    cover: b.imageUrl && !/nophoto/.test(b.imageUrl) ? String(b.imageUrl).replace(/\._(?:S[XY]\d+_)+/, '') : null,
+  }));
 }
 export function parseGoodreadsSearch(html, { limit = 8 } = {}) {
   const rows = html.split('itemtype="http://schema.org/Book"').slice(1);

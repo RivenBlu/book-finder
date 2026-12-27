@@ -359,6 +359,289 @@ test('a pick has two separate answers: where it is kept and what she thinks of i
   assert.ok(feedbackDigest().some((l) => l.includes('Two Answers') && !l.includes('suggestion')));
 });
 
+test('a book she found herself: questions depend on how it went and how long ago it was', async () => {
+  const { outsideQuestions } = await import('../src/questions.js');
+  const ids = (o) => outsideQuestions(o).map((q) => q.id);
+  assert.deepEqual(ids({ outcome: 'finished', rating: 5, when: 'recent' }), ['worked', 'bothered', 'read_as', 'more_like', 'words']);
+  // Read years ago: nothing about "what next", and the wording admits it is from memory.
+  assert.deepEqual(ids({ outcome: 'finished', rating: 5, when: 'older' }), ['worked', 'bothered', 'read_as', 'words']);
+  assert.match(outsideQuestions({ outcome: 'finished', rating: 4, when: 'older' })[0].help, /remember/);
+  // Disliked: what went wrong comes first, then "this book or this kind of book?".
+  const bad = outsideQuestions({ outcome: 'finished', rating: 1, when: 'recent' });
+  assert.deepEqual(bad.map((q) => q.id), ['bothered', 'worked', 'blame', 'read_as', 'words']);
+  assert.match(bad[0].text, /went wrong/);
+  // Dropped: why she stopped, then book-or-moment. Nothing about a job the book was picked for, nor a named risk.
+  assert.deepEqual(ids({ outcome: 'dropped', when: 'recent' }), ['bothered', 'worked', 'fit_mood', 'words']);
+  for (const o of [{ outcome: 'finished', rating: 3 }, { outcome: 'finished' }, { outcome: 'dropped' }]) assert.ok(!ids(o).includes('warning'));
+  assert.equal(outsideQuestions({ outcome: 'finished', rating: 4 }).find((q) => q.id === 'read_as').max, 2);
+});
+
+test('a book she found herself: every status lands on the right shelf, in the history and in the evidence', async () => {
+  const { recordOutside, recordDebrief, debriefPlan, knownAbout, confirmInsight } = await import('../src/pipeline/insights.js');
+  const { fullContext, historyDigest } = await import('../src/pipeline/context.js');
+  const { excludeList } = await import('../src/pipeline/context.js');
+  const digest = { one_line: 'o', romance: { role: 'none' }, appeal: { pace: 'leisurely', tone: ['wry'], style: ['spare'], moods: ['reflective'], demand: 2 } };
+  const mk = (gid, title, author = 'Olga Finder') => { const id = DB.upsertBook({ goodreadsId: gid, title, author, pages: 280, reviews: [{ text: 'r', likes: 1 }] }); DB.setReviewDigest(id, digest); return id; };
+  const loved = mk('9001', 'Library Find One'), hated = mk('9002', 'Library Find Two'), dnf = mk('9003', 'Library Find Three'), now = mk('9004', 'Library Find Four'), want = mk('9005', 'Library Find Five'), nope = mk('9006', 'Library Find Six');
+
+  // Finished: the first save alone already shelves it, rates it and writes the history (she may stop before the questions).
+  let r = recordOutside({ bookId: loved, status: 'finished', rating: 5, when: 'this_year' });
+  assert.equal(r.shelf, 'Finished'); assert.equal(r.next, 'questions');
+  assert.equal(DB.shelfItemFor(loved, 'Finished').my_rating, 5);
+  let h = DB.listHistory().find((x) => x.book_id === loved);
+  assert.ok(h && h.status === 'read' && h.my_rating === 5 && h.source === 'interview' && h.date_read === String(new Date().getFullYear()));
+  // Then the questions: saved as a debrief marked as her own find, with what kind of read it was.
+  const plan = debriefPlan({ bookId: loved, outcome: 'finished', outside: { rating: 5, when: 'this_year' } });
+  assert.ok(plan.questions.some((q) => q.id === 'read_as') && !plan.questions.some((q) => q.id === 'fit_mood'));
+  const saved = recordDebrief({ bookId: loved, outcome: 'finished', rating: 5, answers: { worked: ['voice'], bothered: ['nothing'], read_as: ['treat', 'comfort'], origin: 'faked', insight: { takeaway: 'x', confirmed: true } }, text: 'found it on the returns trolley', origin: 'outside', readWhen: 'this_year' });
+  const d = DB.getDebrief(saved.id);
+  assert.equal(d.answers.origin, 'outside'); assert.equal(d.answers.read_when, 'this_year');
+  h = DB.listHistory().find((x) => x.book_id === loved);
+  assert.deepEqual(h.tags, ['treat', 'comfort']); assert.equal(h.my_review, 'found it on the returns trolley');
+  assert.equal(DB.listHistory().filter((x) => x.book_id === loved).length, 1, 'one history row, not two');
+  const line = fullContext(null).after_reading.books.find((l) => l.includes('Library Find One'));
+  assert.match(line, /her own find, not a suggestion/); assert.match(line, /read earlier this year/); assert.match(line, /read as: A treat, Comfort/);
+  assert.ok(JSON.parse(DB.shelfItemFor(loved, 'Finished').my_verdict).read_as.includes('A treat'));
+
+  // Disliked, read years ago: no date, and "this kind of book" is carried into the line the prompts read.
+  recordOutside({ bookId: hated, status: 'finished', rating: 1, when: 'older' });
+  recordDebrief({ bookId: hated, outcome: 'finished', rating: 1, answers: { bothered: ['prose'], blame: 'this_kind' }, origin: 'outside', readWhen: 'older' });
+  assert.equal(DB.listHistory().find((x) => x.book_id === hated).date_read, null);
+  assert.match(fullContext(null).after_reading.books.find((l) => l.includes('Library Find Two')), /read years ago, from memory.*the fault lay with: This kind of book/);
+
+  // Dropped, reading, want, not for me.
+  recordOutside({ bookId: dnf, status: 'dropped', page: 60 });
+  assert.equal(DB.shelfItemFor(dnf, 'Did not finish').note, 'stopped around page 60');
+  assert.equal(DB.listHistory().find((x) => x.book_id === dnf).status, 'dnf');
+  r = recordOutside({ bookId: now, status: 'reading', page: 33 });
+  assert.equal(r.next, 'done'); assert.equal(DB.shelfItemFor(now, 'Reading now').page, 33);
+  assert.ok(DB.readingNow().some((x) => x.book_id === now));
+  recordOutside({ bookId: want, status: 'want', shelf: 'Someday', drew: ['premise', 'author', 'bogus'], words: 'a friend swears by it' });
+  assert.equal(DB.shelfItemFor(want, 'Someday').note, 'Found it myself, drawn by the premise, the author: a friend swears by it');
+  recordOutside({ bookId: nope, status: 'not_for_me', putOff: ['first_page'], words: 'present tense' });
+  assert.match(DB.shelfItemFor(nope, 'Not for me').note, /Put off by the first pages: present tense/);
+  assert.ok(DB.getFacts({ kind: 'trait' }).some((f) => f.key === 'rejected_' + nope && /present tense/.test(f.value.note)));
+  // A wish with an unknown shelf name falls back to Up next; an unknown status is refused.
+  assert.equal(recordOutside({ bookId: want, status: 'want', shelf: 'Finished' }).shelf, 'Up next');
+  assert.throws(() => recordOutside({ bookId: want, status: 'burned' }), /unknown status/);
+  assert.throws(() => recordOutside({ bookId: 999999, status: 'want' }), /no such book/);
+
+  // Read, dropped, being read or rejected books are never suggested again; a saved wish on Someday may resurface.
+  const known = DB.knownBooks();
+  for (const id of [loved, hated, dnf, now, nope]) assert.ok(known.ids.has(id));
+  assert.ok(!known.ids.has(recordOutside({ bookId: mk('9007', 'Library Find Seven'), status: 'want', shelf: 'Maybe' }) && mk('9007', 'Library Find Seven')));
+  assert.ok(excludeList().some((x) => x.startsWith('Library Find One')));
+
+  // The fingerprint counts them: her own finds are signal like any debriefed book.
+  const sig = DB.signalBooks();
+  assert.ok(sig.find((s) => s.book_id === loved)?.finished && sig.find((s) => s.book_id === loved).rating === 5);
+
+  // A rating on Finished is not deleted by a later, different answer unless she confirms.
+  assert.throws(() => recordOutside({ bookId: loved, status: 'want' }), (e) => e.status === 409);
+  assert.equal(DB.shelfItemFor(loved, 'Finished').my_rating, 5);
+  recordOutside({ bookId: loved, status: 'reading', confirm: true });
+  assert.deepEqual(DB.shelvesForBook(loved).map((s) => s.name), ['Reading now']);
+  // Saying "finished" again without a rating keeps the words and the rating already in the history.
+  recordOutside({ bookId: loved, status: 'finished', when: 'recent' });
+  h = DB.listHistory().find((x) => x.book_id === loved);
+  assert.equal(h.my_rating, 5); assert.equal(h.my_review, 'found it on the returns trolley'); assert.deepEqual(h.tags, ['treat', 'comfort']);
+
+  // The tool's own reading of a book is evidence only after she says it is right.
+  DB.updateDebriefAnswers(saved.id, { ...DB.getDebrief(saved.id).answers, insight: { takeaway: 'You forgive a slow book for a funny narrator.', confirmed: null } });
+  const lineOf = () => fullContext(null).after_reading.books.find((l) => l.includes('Library Find One'));
+  assert.doesNotMatch(lineOf(), /funny narrator/);
+  confirmInsight(saved.id, false); assert.doesNotMatch(lineOf(), /funny narrator/);
+  confirmInsight(saved.id, true); assert.match(lineOf(), /which she confirmed: You forgive a slow book/);
+  assert.ok(DB.getFacts({ kind: 'trait' }).find((f) => f.key === 'after_' + loved).value.line.includes('funny narrator'));
+  assert.throws(() => confirmInsight(saved.id + 9999, true), /nothing to confirm/);
+  assert.equal(knownAbout(loved).debrief.id, saved.id);
+  assert.ok(historyDigest().loved.filter((x) => x.startsWith('Library Find One')).length === 1);
+});
+
+test('a book she found herself: what the tool already knows is used, not duplicated', async () => {
+  const { recordOutside, recordDebrief, knownAbout, trainerAnswer } = await import('../src/pipeline/insights.js');
+  const { historyDigest, fullContext } = await import('../src/pipeline/context.js');
+  // 1) She answered about it in the taste trainer; now she adds it properly. The trainer row is linked, the rating offered, the book listed once.
+  trainerAnswer({ title: 'Known Already', author: 'Tessa Trainer', verdict: 'loved', as: 'treat' });
+  const b = DB.upsertBook({ goodreadsId: '9101', title: 'Known Already: A Novel', author: 'Tessa Trainer', reviews: [{ text: 'r', likes: 1 }] });
+  let k = knownAbout(b);
+  assert.equal(k.history.length, 1); assert.equal(k.history[0].source, 'trainer'); assert.equal(k.rating, 5);
+  recordOutside({ bookId: b, status: 'finished', rating: 4, when: 'recent' });
+  recordDebrief({ bookId: b, outcome: 'finished', rating: 4, answers: { worked: ['pull'] }, origin: 'outside', readWhen: 'recent' });
+  assert.ok(DB.listHistory().filter((h) => h.book_id === b).length === 2, 'the trainer row is linked to the book');
+  assert.equal(historyDigest().loved.filter((x) => x.startsWith('Known Already')).length, 1, 'listed once, her own account wins');
+  assert.match(historyDigest().loved.find((x) => x.startsWith('Known Already')), /4\/5/);
+  // A different book with a longer title by another author is not mistaken for it.
+  const other = DB.upsertBook({ goodreadsId: '9102', title: 'Known', author: 'Someone Else' });
+  assert.equal(knownAbout(other).history.length, 0);
+
+  // 2) It was a pick from one of her reports that she never answered about: the outcome is recorded on the pick.
+  const sid = DB.createSession('full'); DB.updateSession(sid, { status: 'recommended' });
+  const p = DB.upsertBook({ goodreadsId: '9103', title: 'Picked Earlier', author: 'P', reviews: [{ text: 'r', likes: 1 }] });
+  const rid = DB.addRecommendation({ sessionId: sid, bookId: p, rank: 1, slot: 'safe_bet', fit: { headline: 'A sure thing' } });
+  assert.equal(knownAbout(p).rec.id, rid);
+  recordOutside({ bookId: p, status: 'want', shelf: 'Maybe' });
+  assert.equal(DB.recommendationRow(rid).feedback, 'maybe'); assert.equal(DB.recommendationRow(rid).shelf, 'Maybe');
+  recordOutside({ bookId: p, status: 'finished', rating: 3 });
+  assert.equal(DB.recommendationRow(rid).feedback, 'finished');
+  assert.equal(JSON.parse(DB.db.prepare('SELECT outcome FROM recommendations WHERE id = ?').get(rid).outcome).rating, 3);
+  // A recorded outcome is not overwritten by "I am reading it" (a reread): the pick keeps "finished".
+  recordOutside({ bookId: p, status: 'reading', confirm: true });
+  assert.equal(DB.recommendationRow(rid).feedback, 'finished');
+  // A gift pick is about someone else: her own reading of that book never touches it.
+  const gs = DB.createSession('gift'); DB.updateSession(gs, { status: 'recommended' });
+  const g = DB.upsertBook({ goodreadsId: '9104', title: 'For Aunt Halina', author: 'G' });
+  const grid = DB.addRecommendation({ sessionId: gs, bookId: g, rank: 1, slot: 'safe_bet', fit: {} });
+  assert.equal(knownAbout(g).rec, null);
+  recordOutside({ bookId: g, status: 'not_for_me', words: 'too sweet' });
+  assert.equal(DB.recommendationRow(grid).feedback, null);
+
+  // 3) The tool had judged the book before she read it: the verdict is kept beside her answer, so it can be checked against it.
+  const v = DB.upsertBook({ goodreadsId: '9105', title: 'Judged Before', author: 'V', reviews: [{ text: 'r', likes: 1 }] });
+  DB.addVerdict(v, { verdict: 'probably_not', fit: 31, headline: 'Too slow for you' });
+  recordOutside({ bookId: v, status: 'finished', rating: 5 });
+  const dv = recordDebrief({ bookId: v, outcome: 'finished', rating: 5, answers: { worked: ['atmosphere'], tool_verdict: { verdict: 'yes', fit: 99 } }, origin: 'outside', readWhen: 'recent' });
+  assert.deepEqual({ verdict: DB.getDebrief(dv.id).answers.tool_verdict.verdict, fit: DB.getDebrief(dv.id).answers.tool_verdict.fit }, { verdict: 'probably_not', fit: 31 });
+  assert.match(fullContext(null).after_reading.books.find((l) => l.includes('Judged Before')), /the tool had judged it beforehand: probably not \(31% fit\)/);
+
+  // 4) Told twice: the newer account is the one the prompts read, once.
+  recordDebrief({ bookId: v, outcome: 'finished', rating: 4, answers: { worked: ['ideas'] }, origin: 'outside', readWhen: 'recent' });
+  const lines = fullContext(null).after_reading.books.filter((l) => l.includes('Judged Before'));
+  assert.equal(lines.length, 1); assert.match(lines[0], /4\/5.*The ideas/);
+});
+
+test('a book she found herself: near-twins stay apart, and what she said before is never overwritten', async () => {
+  const { recordOutside, recordOutcome, recordDebrief, knownAbout, outsideBook, outsideSearch, reportStats } = await import('../src/pipeline/insights.js');
+  const G = await import('../src/sources/goodreads.js');
+  // 1) A sequel in her imported history is not taken for the first volume, and is not linked to it.
+  DB.addHistory({ title: 'Cornerstone and Empire', author: 'Ivy Asim', myRating: 2, source: 'csv' });
+  DB.addHistory({ title: 'Saga Wars: Second Book', author: 'Ivy Asim', myRating: 1, source: 'csv' });
+  const first = DB.upsertBook({ goodreadsId: '9301', title: 'Cornerstone', author: 'Ivy Asim' });
+  const saga = DB.upsertBook({ goodreadsId: '9302', title: 'Saga Wars: First Book', author: 'Ivy Asim' });
+  assert.equal(knownAbout(first).history.length, 0); assert.equal(knownAbout(first).rating, null);
+  assert.equal(knownAbout(saga).history.length, 0);
+  recordOutside({ bookId: first, status: 'finished', rating: 5 });
+  assert.equal(DB.listHistory().find((h) => h.title === 'Cornerstone and Empire').book_id, null);
+  // Typed by hand, another volume of a series already in the app is a new book, not the old one.
+  const typed = await outsideBook({ manual: { title: 'Saga Wars: Third Book', author: 'Ivy Asim' } });
+  assert.notEqual(typed.book.id, saga);
+  // 2) Her own note on a shelf survives adding the book again.
+  const w = DB.upsertBook({ goodreadsId: '9303', title: 'Rainy Weekend Book', author: 'W' });
+  DB.addToShelf({ shelfId: DB.listShelves().find((s) => s.name === 'Up next').id, bookId: w, note: 'for a rainy weekend', exclusiveStatus: true });
+  recordOutside({ bookId: w, status: 'want', drew: ['cover'], shelf: 'Up next' });
+  assert.equal(DB.shelfItemFor(w, 'Up next').note, 'for a rainy weekend');
+  // 3) A pick she already reported on keeps her words when the same outcome is told again; another outcome needs a yes.
+  const sid = DB.createSession('full'); DB.updateSession(sid, { status: 'recommended' });
+  const p = DB.upsertBook({ goodreadsId: '9304', title: 'Told Before', author: 'T' });
+  const rid = DB.addRecommendation({ sessionId: sid, bookId: p, rank: 1, slot: 'safe_bet', fit: {} });
+  recordOutcome(rid, { outcome: 'dropped', page: 80, reason: 'the middle sagged' });
+  recordOutside({ bookId: p, status: 'dropped' });
+  assert.match(DB.recommendationRow(rid).feedback_note, /the middle sagged/);
+  assert.match(DB.shelfItemFor(p, 'Did not finish').note, /the middle sagged/);
+  assert.equal(knownAbout(p).held, 'Did not finish');
+  assert.throws(() => recordOutside({ bookId: p, status: 'finished', rating: 4 }), (e) => e.status === 409);
+  assert.match(DB.recommendationRow(rid).feedback_note, /the middle sagged/);
+  // The questions that follow, answered without new words, keep the first reason too; the page is updated.
+  recordDebrief({ bookId: p, recId: rid, outcome: 'dropped', page: 90, answers: { bothered: ['dragged'] }, origin: 'outside', readWhen: 'recent' });
+  assert.match(DB.recommendationRow(rid).feedback_note, /page 90.*the middle sagged/);
+  assert.match(DB.shelfItemFor(p, 'Did not finish').note, /the middle sagged/);
+  // Moved off on purpose and told again later: it is back on its shelf with the new rating, not left where it was.
+  const f = DB.upsertBook({ goodreadsId: '9306', title: 'Finished Twice', author: 'F' });
+  const fid = DB.addRecommendation({ sessionId: sid, bookId: f, rank: 2, slot: 'safe_bet', fit: {} });
+  recordOutcome(fid, { outcome: 'finished', rating: 3 });
+  recordOutside({ bookId: f, status: 'want', shelf: 'Someday', confirm: true });
+  assert.equal(DB.shelfItemFor(f, 'Finished'), null);
+  recordOutside({ bookId: f, status: 'finished', rating: 5 });
+  assert.equal(DB.shelfItemFor(f, 'Finished').my_rating, 5); assert.equal(DB.shelfItemFor(f, 'Someday'), null);
+  // New words of her own are added to a note; an automatic note gives way to them.
+  recordOutside({ bookId: w, status: 'want', shelf: 'Up next', words: 'Ania says the ending is worth it' });
+  assert.match(DB.shelfItemFor(w, 'Up next').note, /^for a rainy weekend · Found it myself: Ania says/);
+  const n = DB.upsertBook({ goodreadsId: '9307', title: 'Put Back Twice', author: 'N' });
+  recordOutside({ bookId: n, status: 'not_for_me' });
+  assert.equal(DB.shelfItemFor(n, 'Not for me').note, 'Looked at it myself: not for me');
+  recordOutside({ bookId: n, status: 'not_for_me', putOff: [], words: 'the blurb gives away the twist' });
+  assert.match(DB.shelfItemFor(n, 'Not for me').note, /^Looked at it myself\. the blurb gives away/);
+  // 4) Read years ago: in the history, but not counted as read this quarter.
+  const before = reportStats('quarter').history_added;
+  const o = DB.upsertBook({ goodreadsId: '9305', title: 'Read Long Ago', author: 'O' });
+  recordOutside({ bookId: o, status: 'finished', rating: 4, when: 'older' });
+  assert.ok(DB.listHistory().some((h) => h.book_id === o && !h.date_read));
+  assert.equal(reportStats('quarter').history_added, before);
+  recordOutside({ bookId: o, status: 'finished', rating: 4, when: 'recent' });
+  assert.equal(reportStats('quarter').history_added, before + 1);
+  // 5) The Goodreads search page refuses but the rest answers: the search-box endpoint stands in, with no long wait.
+  const realFetch = globalThis.fetch; const cfg = { ...G.gateConfig };
+  Object.assign(G.gateConfig, { gap: 1, retryWait: 1 }); G.resetGoodreadsGate();
+  try {
+    globalThis.fetch = async (url) => (String(url).includes('auto_complete')
+      ? { status: 200, ok: true, json: async () => [{ bookId: '777', title: 'Stand-in Hit', bookTitleBare: 'Stand-in Hit', author: { name: 'A. Uthor' }, avgRating: '4.10', ratingsCount: 12, imageUrl: 'https://i.gr-assets.com/x/1._SY75_.jpg' }] }
+      : { status: 202, ok: true, text: async () => '' });
+    const rows = await G.searchGoodreads('stand-in', { patient: false, tries: 1 });
+    assert.deepEqual(rows.map((r) => [r.goodreadsId, r.title, r.author, r.rating]), [['777', 'Stand-in Hit', 'A. Uthor', 4.1]]);
+    assert.equal(rows[0].cover, 'https://i.gr-assets.com/x/1.jpg');
+    assert.equal(G.goodreadsPausedFor(), 0, 'a refusing search page with a working stand-in never pauses the rest');
+    // For the next ten minutes the stand-in is asked first: the refusing page is left alone.
+    let pages = 0; const f2 = globalThis.fetch; globalThis.fetch = async (url) => { if (!String(url).includes('auto_complete')) pages++; return f2(url); };
+    for (let i = 0; i < 5; i++) await G.searchGoodreads('stand-in', { patient: false });
+    assert.equal(pages, 0); assert.equal(G.goodreadsPausedFor(), 0);
+    // A book she added by hand is shown once: its Goodreads twin is hidden, another author's same-titled book is not.
+    await outsideBook({ manual: { title: 'Stand-in Hit', author: 'Ann Uthor' } });
+    globalThis.fetch = async (url) => (String(url).includes('auto_complete')
+      ? { status: 200, ok: true, json: async () => [{ bookId: '777', title: 'Stand-in Hit', author: { name: 'A. Uthor' }, ratingsCount: 12 }, { bookId: '778', title: 'Stand-in Hit', author: { name: 'Someone Else' }, ratingsCount: 5 }] }
+      : String(url).includes('openlibrary') ? { status: 200, ok: true, json: async () => ({ docs: [] }) } : { status: 202, ok: true, text: async () => '' });
+    const found = (await outsideSearch('stand-in hit')).results.map((r) => [r.source, r.goodreadsId || null]);
+    assert.deepEqual(found, [['app', null], ['goodreads', '778']]);
+    // A failure that is not a refusal (a 500) is not retried four times.
+    G.resetGoodreadsGate(); let hits = 0;
+    globalThis.fetch = async () => { hits++; return { status: 500, ok: false, text: async () => '' }; };
+    await assert.rejects(G.searchGoodreads('x', { patient: false }), /goodreads 500/); assert.equal(hits, 2);
+  } finally { globalThis.fetch = realFetch; Object.assign(G.gateConfig, cfg); G.resetGoodreadsGate(); }
+});
+
+test('a book she found herself: search looks in the app first, falls back when Goodreads gives nothing, and takes a book typed by hand', async () => {
+  const { outsideSearch, outsideBook, recordOutside, knownAbout } = await import('../src/pipeline/insights.js');
+  const G = await import('../src/sources/goodreads.js');
+  const realFetch = globalThis.fetch;
+  const inApp = DB.upsertBook({ goodreadsId: '9201', title: 'Żółta Łódź Podwodna', author: 'Ignacy Łoś', ratingsCount: 900 });
+  const cfg = { ...G.gateConfig };
+  try {
+    Object.assign(G.gateConfig, { gap: 1, retryWait: 2 });
+    // Goodreads refuses; Open Library answers. The book already in the app is found without diacritics and comes first.
+    G.resetGoodreadsGate();
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('goodreads.com')) return { status: 202, ok: true, text: async () => '' };
+      if (String(url).includes('openlibrary.org/search.json')) return { ok: true, status: 200, json: async () => ({ docs: [{ key: '/works/OL777W', title: 'Zolta lodz podwodna', author_name: ['Ignacy Łoś'], first_publish_year: 1999 }, { key: '/works/OL778W', title: 'A Village Chronicle', author_name: ['Wanda Nowa'], first_publish_year: 1987, cover_i: 5, number_of_pages_median: 212 }] }) };
+      if (String(url).includes('openlibrary.org/works/OL778W.json')) return { ok: true, status: 200, json: async () => ({ description: { value: 'Forty years in one village.' }, subjects: ['Villages'] }) };
+      throw new Error('unexpected fetch ' + url);
+    };
+    const s = await outsideSearch('zolta lodz');
+    assert.equal(s.results[0].source, 'app'); assert.equal(s.results[0].bookId, inApp);
+    assert.ok(['blocked', 'failed', 'paused'].includes(s.goodreads), s.goodreads);
+    assert.ok(!s.results.some((r) => r.source === 'openlibrary' && /zolta/i.test(r.title)), 'the Open Library twin of a book in the app is not offered twice');
+    const s2 = await outsideSearch('village chronicle');
+    const ol = s2.results.find((r) => r.source === 'openlibrary' && r.olKey === '/works/OL778W');
+    assert.ok(ol && ol.pages === 212);
+    assert.deepEqual((await outsideSearch(' ')).results, []);
+    // Taking the Open Library hit creates one book with its description; taking it again finds the same one.
+    const a = await outsideBook({ manual: ol });
+    assert.equal(a.book.title, 'A Village Chronicle'); assert.equal(a.book.has_reviews, false); assert.match(a.book.description, /Forty years/);
+    const again = await outsideBook({ manual: { title: 'a village chronicle', author: 'Wanda Nowa' } });
+    assert.equal(again.book.id, a.book.id);
+    // Typed by hand with nothing but a title; a cover from anywhere but Open Library is ignored.
+    const m = await outsideBook({ manual: { title: '  Zeszyt babci  ', cover: 'https://evil.example/x.jpg', year: 'abc' } });
+    assert.equal(m.book.title, 'Zeszyt babci'); assert.equal(m.book.cover, null); assert.equal(m.book.year, null);
+    await assert.rejects(outsideBook({ manual: { title: '   ' } }), /title is needed/);
+    await assert.rejects(outsideBook({ goodreadsId: '12; DROP' }), /bad Goodreads id/);
+    // A hand-typed book takes the same answers as any other and is excluded from future suggestions.
+    recordOutside({ bookId: m.book.id, status: 'finished', rating: 4, when: 'older' });
+    assert.equal(knownAbout(m.book.id).rating, 4);
+    assert.ok(DB.knownBooks().ids.has(m.book.id));
+    // An existing book is opened by id with what is known about it.
+    const e = await outsideBook({ bookId: inApp });
+    assert.equal(e.book.id, inApp); assert.deepEqual(e.known.shelves, []);
+  } finally { globalThis.fetch = realFetch; Object.assign(G.gateConfig, cfg); G.resetGoodreadsGate(); }
+});
+
 test('Goodreads pushing back: everything pauses together, resumes, and gives up cleanly when it stays blocked', async () => {
   const G = await import('../src/sources/goodreads.js');
   const realFetch = globalThis.fetch; const cfg = { ...G.gateConfig }; let stop = () => {};

@@ -378,6 +378,37 @@ export const DEBRIEF_FOLLOWUP_SCHEMA = {
 export const DEBRIEF_FOLLOWUP_SYSTEM = `You are a readers' advisor talking to a reader who has just finished or dropped a book. You get the book (description, a digest of real reviews), the reader's closed debrief answers (what worked, what bothered them, whether it did the job, whether the warning was right, what they want next) and their own words. Write ONE more closed question that resolves the most useful remaining ambiguity about THIS book for future recommendations: which of two plausible culprits killed it, which part of the appeal actually carried it, whether a complaint was about the book or about the moment. Use the book's real specifics (named characters, sections, devices, the ending) and what the reader already said; never ask what they already answered. If their answers are already unambiguous, set ask=false and still fill the other fields sensibly. Options under 12 words, concrete, never generic.
 ${APPEAL_VOCAB}`;
 
+// ---------- A book she found herself: one question written from her whole profile, then what it changes ----------
+export const OUTSIDE_FOLLOWUP_SYSTEM = `You are a readers' advisor. A reader brings you a book she found HERSELF (a library, a friend, a shop), not one you suggested, and tells you how it went. You get what you already know about her (profile, patterns from earlier books, what she told you after other books), the book (description, a digest of real reviews) and her closed answers and own words about it.
+
+A self-chosen book is the most honest evidence there is. Find the ONE thing it can settle about her taste that nothing else you have settles, and write one closed question for it:
+- a CONTRADICTION with the profile (she says she drops slow openings, yet loved this slow book: what carried her through it?),
+- a CONFIRMATION whose cause is still unknown (the third dark book she loved: is it the darkness, or what these three share besides it?),
+- a GAP (a kind of book you have no evidence on: which part of it would she want again?),
+- for a disliked or dropped book, which of two plausible culprits it really was.
+Say in "help", in one short plain sentence, why you ask, naming what you noticed ("You usually drop slow openings, and this one is slow."). Use the book's real specifics (characters, sections, devices, the ending). Never ask what she already answered here, and never repeat a question from EARLIER FOLLOW-UPS or one already settled by what she said after other books. One thing only; it must make sense without the earlier screens. If she read it years ago, ask only what a person still remembers after years (what stayed, what kind of thing it was), nothing about details. If nothing useful is left to ask, set ask=false and still fill the other fields sensibly. Options under 12 words, concrete, never generic, none of them "all of these" or "no preference" (the page adds that itself).
+${APPEAL_VOCAB}`;
+export const OUTSIDE_INSIGHT_SCHEMA = {
+  type: 'object',
+  properties: {
+    takeaway: { type: 'string', description: 'Two sentences at most, second person, plain words: what this book tells you about her as a reader. Specific to this book and her answers. No praise, no "perfect", no hedging filler.' },
+    fits: { type: 'string', description: 'One short sentence: what it confirms that you already believed about her. Empty string when it confirms nothing in particular.' },
+    surprise: { type: 'string', description: 'One short sentence: what does NOT fit what you believed (a contradiction with her stated taste or with earlier books). Empty string when nothing surprises.' },
+    next_time: { type: 'string', description: 'One sentence, second person: the concrete change to future suggestions ("I will stop treating a slow opening as a reason to hold a book back when the narrator is this strong").' },
+    weight: { type: 'string', enum: ['strong', 'moderate', 'slight'], description: 'How much one book should move the picture: slight when she read it long ago, out of duty, or gave few answers; strong when it is recent, clear and consistent with other evidence.' },
+  },
+  required: ['takeaway', 'fits', 'surprise', 'next_time', 'weight'], additionalProperties: false,
+};
+export const OUTSIDE_INSIGHT_SYSTEM = `You are a readers' advisor keeping notes on one reader. She has just told you about a book she found HERSELF and how it went. You get what you already know about her, the book (description, digest of real reviews), everything she answered, and, when there was one, your own earlier verdict on this book.
+
+Write what this one book changes in your picture of her. Rules:
+- Say only what her answers and the book's real qualities support. One book is a hint, not a profile: never rewrite her taste from it, and set "weight" honestly.
+- Separate the book from the moment and from the kind: if she said the problem was this book, or the moment, do not conclude anything about the whole kind. If she read it out of duty, a dislike says little about what she chooses.
+- Today's craving outranks lasting taste elsewhere in this tool, so describe what she enjoys in a given kind of read ("as a treat, she wants..."), not a ranking of kinds.
+- If your own earlier verdict on this book was wrong, say so plainly in "surprise" and say what you misjudged.
+- Plain, warm, second person. You are one voice: \"I\", never \"we\" or \"us\". No flattery. No jargon: appeal terms only in everyday words.
+${APPEAL_VOCAB}`;
+
 // ---------- Reading path: brief and ranking ----------
 export const PATH_BRIEF_SCHEMA = {
   type: 'object',

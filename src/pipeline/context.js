@@ -1,24 +1,33 @@
 // Assemble everything the LLM should know about the reader, compactly.
 import { db, getFacts, listHistory, allShelvedBooks, pastRecommendations, getAnswers, historyStats, moodLog, listDebriefs, listNotes } from '../db.js';
-import { questionById, DEBRIEF } from '../questions.js';
+import { questionById, DEBRIEF, OUTSIDE } from '../questions.js';
 import { sayVsDo, fingerprintCompact, debriefPatterns } from './evidence.js';
 
 // One line per after-reading debrief, newest first: the freshest evidence the tool has.
 export function debriefLine(d) {
   const a = d.answers || {};
-  const lab = (qid, ids) => { const q = DEBRIEF.find((x) => x.id === qid); return (Array.isArray(ids) ? ids : ids ? [ids] : []).map((id) => q?.options?.find((o) => o.id === id)?.label || String(id)); };
-  const parts = [`${d.title}${d.author ? ' - ' + d.author : ''}: ${d.outcome === 'dropped' ? `dropped${d.page ? ' around page ' + d.page : ''}` : 'finished'}${d.rating ? `, ${d.rating}/5` : ''} (${String(d.created_at).slice(0, 10)})`];
+  const lab = (qid, ids) => { const q = [...DEBRIEF, ...OUTSIDE].find((x) => x.id === qid); return (Array.isArray(ids) ? ids : ids ? [ids] : []).map((id) => q?.options?.find((o) => o.id === id)?.label || String(id)); };
+  // A book she found herself may have been read long before she told the tool about it: the date is then when she said it, not when she read it.
+  const readWhen = a.origin === 'outside' ? { recent: 'read recently', this_year: 'read earlier this year', older: 'read years ago, from memory' }[a.read_when] : null;
+  const parts = [`${d.title}${d.author ? ' - ' + d.author : ''}: ${d.outcome === 'dropped' ? `dropped${d.page ? ' around page ' + d.page : ''}` : 'finished'}${d.rating ? `, ${d.rating}/5` : ''} (${a.origin === 'outside' ? 'her own find, not a suggestion; ' : ''}${readWhen ? readWhen + '; told ' : ''}${String(d.created_at).slice(0, 10)})`];
   if (a.worked?.length) parts.push(`worked: ${lab('worked', a.worked).join(', ')}`);
   if (a.bothered?.length) parts.push(`bothered: ${lab('bothered', a.bothered).join(', ')}`);
   if (a.fit_mood) parts.push(`did the job: ${a.fit_mood.replace(/_/g, ' ')}`);
   if (a.warning) parts.push(`tool's warning was: ${a.warning.replace(/_/g, ' ')}`);
   if (a.more_like) parts.push(`next: ${lab('more_like', a.more_like).join(', ')}`);
+  if (a.read_as?.length) parts.push(`read as: ${lab('read_as', a.read_as).join(', ')}`);
+  if (a.blame) parts.push(`the fault lay with: ${lab('blame', a.blame).join(', ')}`);
+  if (a.tool_verdict?.verdict) parts.push(`the tool had judged it beforehand: ${String(a.tool_verdict.verdict).replace(/_/g, ' ')}${a.tool_verdict.fit != null ? ` (${a.tool_verdict.fit}% fit)` : ''}`);
   if (a.followup?.question) parts.push(`asked "${a.followup.question}" -> ${(a.followup.labels || []).join(', ')}`);
   if (d.text) parts.push(`own words: "${String(d.text).slice(0, 300)}"`);
+  // The tool's own reading of the book counts as evidence only once she has said it is right.
+  if (a.insight?.confirmed === true && a.insight.takeaway) parts.push(`the tool's reading, which she confirmed: ${String(a.insight.takeaway).slice(0, 320)}`);
   return parts.join(' | ');
 }
 export function debriefsDigest(limit = 30) {
-  const rows = listDebriefs({ limit });
+  // A book debriefed twice counts once: the newest account replaces the older one.
+  const seen = new Set();
+  const rows = listDebriefs({ limit: limit * 2 }).filter((d) => !seen.has(d.book_id) && seen.add(d.book_id)).slice(0, limit);
   if (!rows.length) return undefined;
   const p = debriefPatterns();
   return { note: 'What the reader said right after each book. Freshest evidence; trust it over self-described taste.', patterns: p.sentences.length ? p.sentences : undefined, books: rows.map(debriefLine) };
@@ -37,7 +46,16 @@ export function readerDna() {
 }
 
 export function historyDigest(limit = 120) {
-  const rows = listHistory({ limit: 2000 });
+  // The same book can sit in the history twice (an import or a trainer answer, and later her own account of it).
+  // It is listed once: her own account first, then whichever row says more.
+  const rank = (r) => (r.source === 'interview' ? 4 : 0) + (r.my_review ? 2 : 0) + (r.my_rating ? 1 : 0);
+  const byKey = new Map();
+  for (const r of listHistory({ limit: 2000 })) {
+    const k = r.book_id ? `#${r.book_id}` : `${String(r.title).toLowerCase().trim()}|${String(r.author || '').toLowerCase().trim()}`;
+    const cur = byKey.get(k);
+    if (!cur || rank(r) > rank(cur)) byKey.set(k, r);
+  }
+  const rows = [...byKey.values()];
   const stats = historyStats();
   const rated = rows.filter((r) => r.my_rating);
   const loved = rated.filter((r) => r.my_rating >= 4).slice(0, limit / 2).map(fmt);
@@ -52,7 +70,7 @@ export function shelvesDigest() {
   const rows = allShelvedBooks();
   const by = {};
   for (const r of rows) {
-    (by[r.shelf] ||= []).push(`${r.title} - ${r.author}${r.my_rating ? ' (' + r.my_rating + '/5)' : ''}${r.note ? ' | ' + r.note : ''}${r.my_verdict ? ' | ' + JSON.stringify(r.my_verdict) : ''}`);
+    (by[r.shelf] ||= []).push(`${r.title}${r.author ? ' - ' + r.author : ''}${r.my_rating ? ' (' + r.my_rating + '/5)' : ''}${r.note ? ' | ' + r.note : ''}${r.my_verdict ? ' | ' + JSON.stringify(r.my_verdict) : ''}`);
   }
   return by;
 }
@@ -60,15 +78,15 @@ export function shelvesDigest() {
 export function feedbackDigest() {
   // Two separate things per pick: what became of the book, and her take on the suggestion itself.
   const take = (r) => (r.reaction === 'love' ? 'she called this a great suggestion' : r.reaction === 'hate' ? `she called this a bad suggestion${r.reaction_note ? ': ' + r.reaction_note : ''}` : '');
-  return pastRecommendations(80).filter((r) => r.feedback || r.reaction).map((r) => `${r.title} - ${r.author}: ${[r.feedback ? `${r.feedback}${r.feedback_note ? ' (' + r.feedback_note + ')' : ''}` : '', take(r)].filter(Boolean).join('; ')}`);
+  return pastRecommendations(80).filter((r) => r.feedback || r.reaction).map((r) => `${r.title}${r.author ? ' - ' + r.author : ''}: ${[r.feedback ? `${r.feedback}${r.feedback_note ? ' (' + r.feedback_note + ')' : ''}` : '', take(r)].filter(Boolean).join('; ')}`);
 }
 
 export function excludeList() {
   // Everything already read, on a shelf, recommended before or rejected: never recommend again (except "Someday"/"Maybe", which may resurface).
   // The list sent to the model is capped (prompt size); the full check happens in code after enrichment (knownBooks()).
   const hist = listHistory({ limit: 600 }).filter((r) => r.status !== 'to-read').map((r) => `${r.title} - ${r.author || ''}`);
-  const shelved = allShelvedBooks().filter((r) => !['Someday', 'Maybe', 'Gifts'].includes(r.shelf)).map((r) => `${r.title} - ${r.author}`);
-  const recs = pastRecommendations(200).map((r) => `${r.title} - ${r.author}`);
+  const shelved = allShelvedBooks().filter((r) => !['Someday', 'Maybe', 'Gifts'].includes(r.shelf)).map((r) => `${r.title}${r.author ? ' - ' + r.author : ''}`);
+  const recs = pastRecommendations(200).map((r) => `${r.title}${r.author ? ' - ' + r.author : ''}`);
   return [...new Set([...shelved, ...recs, ...hist])].slice(0, 700);
 }
 

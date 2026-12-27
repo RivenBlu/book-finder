@@ -74,6 +74,18 @@ At the start of every new session the tool shows the books it last suggested and
 
 Imported history becomes evidence once it has real data: "Enrich 20 books" on the History page fetches the Goodreads page and reviews for your five-star, one- and two-star and abandoned books, twenty at a time.
 
+## A book you found yourself
+
+Not every book comes from a report. One from the library, a friend or a shop goes in through **Add it** on the home page, **+ Add a book** on any status shelf, or `#add`.
+
+1. **Find it.** The search looks in the app first, then Goodreads, then Open Library when Goodreads gives nothing. Nothing found: type the title by hand. A hand-added book can be joined to its Goodreads page later from its own page ("Find its Goodreads page"), keeping everything you said about it.
+2. **Say where you are with it**: finished, stopped, reading it, want to read it, or looked and put it back. If the tool already knows the book (a shelf, a trainer answer, an imported rating, an earlier pick), it says so first and does not ask twice.
+3. **A few questions chosen for that case.** Finished: stars, when you read it (a book from years ago is asked less, "as far as you remember"), what worked, what bothered you, what kind of read it was for you (a treat, comfort, a serious read, a thrill, to learn something, out of duty), what next. A low rating also asks whether the fault lay with the book, the moment, or the whole kind, so one bad library pick does not condemn a genre. Want to read: what drew you, and which shelf. Put back: what put you off.
+4. **One question written for you.** The model reads your answers against the whole profile and asks the one thing that settles a contradiction ("you usually mark down light books, yet this got five stars: what carried it?").
+5. **What the tool takes from it.** A short reading of what this book changes in its picture of you, with how much weight one book deserves. It counts only after you press *That is right*; *Not quite* drops it and keeps your own answers.
+
+Everything lands where the rest of the tool already reads: the shelf, the reading history, a debrief (marked as your own find), and one profile fact. The book is never suggested again, and if the tool had judged it earlier, its verdict is kept beside your answer so it can see where it was wrong. A rating or notes already on a shelf are never replaced without asking.
+
 ## Anchors
 
 After the taste questions the tool reads the books you said you loved and abandoned and asks one closed question per book: which part did the work (the solitude, the prose, the slow reveal), or what killed it. Librarians always ask this; the brief uses the answers instead of guessing.
